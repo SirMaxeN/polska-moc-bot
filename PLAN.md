@@ -2,7 +2,20 @@
 
 English slash commands, code and documentation; Polish ephemeral responses. All commands are server-only. Each player updates their own data; anyone may request all four reports.
 
+## Recruiting
+
+Administrators can publish a recruitment panel in a text or announcement channel. A public discussion thread is created directly above the new panel. Members can search for a Discord server member or type any in-game name. Typed names take precedence. Each submission posts the candidate's name with mentions disabled and opens a public thread. The bot moves ordinary channel messages published after the panel to the discussion thread, removing each original only after a confirmed forward. It then posts a replacement panel at the bottom of the channel and removes the preceding panel.
+
 ## Resources
+
+The iOS pet-list diagnostic upload is disabled by default. Setting `IOS_PET_CLIP_TESTER_ID`
+enables manual upload for one paired Discord tester. For deployments using
+FTPS, an owner-readable `ios-pet-clip-tester.id` beside the diagnostics
+directory can supply the same ID. The server keeps only
+`pet-clips/latest.bspets` under the private diagnostics directory, replacing it
+after a complete, validated upload. To inspect it, use `npm run diagnostics:pull`
+and run `python scripts/unpack-ios-pet-clip.py <clip> <output-stem>`. The outputs
+contain grayscale frames and the original ReplayKit timestamps.
 
 /start is the main private player menu. /update immediately opens a five-field modal: skill tickets, mount keys, hammers, pets or eggs awaiting merging (exclude three baseline pets), and owned mounts awaiting merging excluding one baseline mount. Buttons open the same form. Saved values are prefilled; opening or cancelling does not write. All fields are optional, blank preserves a value, and explicit zero clears it. Resource decimals imply thousands without K. Cost and percentage parsing remain strict. Validate the entire submission before writing. /help explains /start, resources, costs and reports, with entry and Start buttons.
 

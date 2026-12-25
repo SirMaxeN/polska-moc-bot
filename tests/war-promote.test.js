@@ -74,7 +74,8 @@ test('management uploading over the Sunday list gets the update prompt, not the 
   assert.equal(boss.status, 409);
   assert.match(JSON.stringify(boss.body), /Potwierdź aktualizację/);
   const member = await send('member');
-  assert.match(JSON.stringify(member.body), /zablokowany/);
+  assert.equal(member.status, 403);
+  assert.match(JSON.stringify(member.body), /tylko zarząd/);
   const confirmed = await send('boss', { overwrite: true, notify: false });
   assert.equal(confirmed.status, 200);
 });

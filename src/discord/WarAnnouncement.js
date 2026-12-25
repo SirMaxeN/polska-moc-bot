@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
 import { Navigation } from './Navigation.js';
+import { discordMessageBody } from '../http/DiscordMessageBody.js';
+import { reportPng, warSvg } from './ReportImages.js';
 
 /** One @everyone post on the reminder channel when the locked Sunday war list (with enemy tech) is saved. */
 export class WarAnnouncement {
@@ -25,11 +27,16 @@ export class WarAnnouncement {
       for (const [part, payload] of [WarAnnouncement.message(!!update), ...list].entries()) {
         // Same guild, war day and part → same nonce, so a retried upload cannot post twice.
         const nonce = createHash('sha256').update(`${guildId}:war-list:${warDay}${update ? `:update:${update}` : ''}:${part}`).digest('hex').slice(0, 24);
-        const response = await this.request(`https://discord.com/api/v10/channels/${channel}/messages`, {
-          method: 'POST', headers: { Authorization: `Bot ${this.token}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ...payload, nonce, enforce_nonce: true }),
-          signal: AbortSignal.timeout(15000), redirect: 'error',
-        });
+        const send = async (data) => {
+          const body = discordMessageBody({ ...data, nonce, enforce_nonce: true });
+          return this.request(`https://discord.com/api/v10/channels/${channel}/messages`, {
+            ...body, method: 'POST', headers: { Authorization: `Bot ${this.token}`, ...body.headers },
+            signal: AbortSignal.timeout(15000), redirect: 'error',
+          });
+        };
+        const image = part === 1 && await reportPng('lista-wojenna.png', warSvg(list), this.logger);
+        let response = await send(image ? { ...payload, files: [image] } : payload);
+        if (image && [400, 403, 413].includes(response.status)) response = await send(payload);
         if (!response.ok) { this.logger.error('War list announcement failed: HTTP', response.status); return false; }
       }
       return true;

@@ -2,13 +2,28 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFil
 import { resolve, join, dirname, relative, sep, basename } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { seasonalReasonBanners, seasonalVacationBanners, themedVacationBanners } from '../src/discord/VacationBanners.js';
 
 export class Deployment {
   static session = 'srv80270@h51.seohost.pl';
   static remoteRoot = '/discord_bots/botyslaw_smith/app'; // FTP home is already /home/srv80270.
   static healthUrl = 'https://komars.eu/discord/botyslaw-smith/health';
-  static runtimeFiles = ['app.js', 'startup.cjs', 'bootstrap.cjs', 'package.json', 'config/initial-tech.json', 'config/supporters.json',
-    'scripts/maintenance.js', 'scripts/WorkerRestart.js', 'scripts/register.js', 'assets/bot-banner.png'];
+  // The OCR core is CommonJS; its deployed copy needs the .cjs extension inside this ES module application.
+  static ocrFiles = {
+    'node_modules/tesseract.js-core/tesseract-core-simd-lstm.js': 'assets/ocr/tesseract-core.cjs',
+    'node_modules/tesseract.js-core/tesseract-core-simd-lstm.wasm': 'assets/ocr/tesseract-core.wasm',
+    'node_modules/tesseract.js-core/LICENSE': 'assets/ocr/LICENSE',
+    'node_modules/@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz': 'assets/ocr/eng.traineddata.gz',
+  };
+  static runtimeFiles = ['app.js', 'startup.cjs', 'bootstrap.cjs', 'package.json', 'config/initial-tech.json',
+    'scripts/maintenance.js', 'scripts/WorkerRestart.js', 'scripts/register.js', 'assets/bot-banner.png', 'assets/vacation-panel.png',
+    'assets/recruiting-panel.png', 'assets/game-digits.txt', 'assets/report-fonts/LiberationSans-Regular.ttf',
+    'assets/report-fonts/LiberationSans-Bold.ttf', 'assets/report-fonts/LICENSE_LIBERATION',
+    'node_modules/@resvg/resvg-wasm/index.mjs', 'node_modules/@resvg/resvg-wasm/index_bg.wasm',
+    'node_modules/@resvg/resvg-wasm/package.json',
+    ...Object.keys(Deployment.ocrFiles),
+    ...[...Object.values(seasonalVacationBanners).flat(), ...seasonalReasonBanners, ...Array.from(themedVacationBanners.values(), item => item.banner)]
+      .map(name => `assets/vacation/${name}`)];
 
   constructor(projectRoot, options = {}) {
     this.root = resolve(projectRoot);
@@ -58,11 +73,13 @@ export class Deployment {
     const files = [...Deployment.runtimeFiles, ...this.sourceFiles()].sort();
     const manifest = [];
     for (const path of files) {
-      const source = join(this.root, path), destination = join(this.stage, path);
+      const source = join(this.root, path);
+      const stagedPath = Deployment.ocrFiles[path] ?? path.replace(/^node_modules\/@resvg\/resvg-wasm\//, 'assets/report-renderer/');
+      const destination = join(this.stage, stagedPath);
       if (!lstatSync(source).isFile()) throw new Error(`Runtime file must be a regular file: ${path}`);
       mkdirSync(dirname(destination), { recursive: true });
       copyFileSync(source, destination);
-      manifest.push({ path, sha256: createHash('sha256').update(readFileSync(source)).digest('hex') });
+      manifest.push({ path: stagedPath, sha256: createHash('sha256').update(readFileSync(source)).digest('hex') });
     }
     const releaseData = JSON.stringify({ release: basename(this.release) });
     writeFileSync(join(this.stage, 'config/release.json'), releaseData);
@@ -134,6 +151,11 @@ export class Deployment {
     this.runNode(['--test'], 'Running tests');
     this.prepare();
     if (this.prepareOnly) { console.log('Preparation complete. No server connection or remote changes.'); return; }
+    if (!this.preview && this.session === Deployment.session) {
+      const args = ['scripts/push-supporters.js', '--apply'];
+      if (this.winScp) args.push(`--winscp=${this.winScp}`);
+      this.runNode(args, 'Checking and merging the production supporters list');
+    }
     this.transfer();
     if (this.preview) { console.log('Preview complete. No remote files changed.'); return; }
     // Passenger checks restart.txt on requests; this is an application-only restart.

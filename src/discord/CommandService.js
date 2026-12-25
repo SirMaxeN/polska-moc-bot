@@ -1,3 +1,4 @@
+import { Ascension } from '../domain/Ascension.js';
 import { ResourceImport } from './ResourceImport.js';
 import { NumberParser } from '../domain/NumberParser.js';
 import { Technology } from '../domain/Technology.js';
@@ -14,9 +15,14 @@ import { WeeklyReminders } from './WeeklyReminders.js';
 import { SelectedReport } from './SelectedReport.js';
 import { ReportDays } from './ReportDays.js';
 import { ReportService } from './ReportService.js';
+import { ActivityReport } from './ActivityReport.js';
+import { VacationCommands } from './VacationCommands.js';
+import { RecruitingCommands } from './RecruitingCommands.js';
+import { RecordScreenshots } from './RecordScreenshots.js';
+import { rankingSvg, reportPng } from './ReportImages.js';
 
 export class CommandService {
-  constructor(database, reports, scoring, mobile = null) { this.database = database; this.reports = reports; this.scoring = scoring; this.orders = new WarOrders(database); this.mobile = mobile; this.selectedReports = new SelectedReport(); }
+  constructor(database, reports, scoring, mobile = null) { this.database = database; this.reports = reports; this.scoring = scoring; this.orders = new WarOrders(database); this.mobile = mobile; this.selectedReports = new SelectedReport(); this.activity = new ActivityReport(undefined, database?.activityHistory); }
   reply(data, type = 4) {
     return { type, data: { ...(typeof data === 'string' ? { content: data } : data),
       ...(type === 4 ? { flags: 64 } : {}), allowed_mentions: { parse: [] } } };
@@ -38,6 +44,24 @@ export class CommandService {
     }
     return this.reply(data, type);
   }
+  rankingReply(guildId, userId, interaction, page = 0, type = 4) {
+    const { rankingImage, ...view } = this.mobile.clanRankings.report(guildId, userId, page, false, true);
+    const permissions = interaction.app_permissions ?? '';
+    if (!rankingImage || (/^\d+$/.test(permissions) && !(BigInt(permissions) & (8n | (1n << 15n))))) {
+      return this.reply(view, type);
+    }
+    return { response: type === 7 ? { type: 6 } : { type: 5, data: { flags: 64 } }, complete: async () => {
+      const image = await reportPng('ranking-klanu.png', rankingSvg(rankingImage));
+      return image ? { ...view, content: '', embeds: [], files: [image] } : { ...view, attachments: [] };
+    } };
+  }
+  ascensionRankingMenu(userId) {
+    const options = Object.entries(Ascension.types).map(([value, { label }]) => ({ value, label }));
+    return this.reply({ content: '**Ranking wzniesień**\nWybierz kategorie. Każda lista obejmuje graczy z odpowiednią rangą i zapisanymi zasobami.',
+      components: [{ type: 1, components: [{ type: 3, custom_id: `ascension-rank:${userId}:show`,
+        placeholder: 'Wybierz kategorie', min_values: 1, max_values: options.length, options }] }] });
+  }
+
   reportReply(kind, snapshot, userId, now, type = 4, guildId) {
     const enroll = !['player', 'selected', 'updated'].includes(kind) && guildId && this.database.participationRoles(guildId).length;
     // Ascension roles live on Discord, so reports with points read them when the bot token is available.
@@ -87,6 +111,12 @@ export class CommandService {
     const roles = this.database.managementRoles(interaction.guild_id);
     if (!roles.some(role => interaction.member?.roles?.includes(role))) throw new UserInputError('Ta opcja jest dostępna tylko dla administratora lub wskazanej roli zarządu.');
   }
+  administrator(interaction) {
+    const permissions = interaction.member?.permissions ?? '';
+    if (!/^\d+$/.test(permissions) || (BigInt(permissions) & 8n) === 0n) {
+      throw new UserInputError('Ta opcja jest dostępna tylko dla administratora serwera.');
+    }
+  }
   saveResources(interaction, values, now, tech) {
     const user = interaction.member.user;
     if (!Object.keys(values).length) throw new UserInputError('Nie zmieniono danych. Wpisz wartość w przynajmniej jednym polu. Puste pola zachowują poprzednie wartości.');
@@ -106,9 +136,53 @@ export class CommandService {
   async handle(interaction, now = new Date()) {
     try {
       if (!interaction.guild_id || !interaction.member?.user) throw new UserInputError('Użyj komendy na serwerze Discord.');
+      if (interaction.type === 2 && interaction.data?.name === 'activity') {
+        this.administrator(interaction);
+        return this.activity.start(interaction, WeeklyReminders.tokenFromEnvironment());
+      }
       const guildId = interaction.guild_id;
       const user = interaction.member.user;
       const userId = user.id;
+      if (interaction.type === 3 && interaction.data?.custom_id === 'forge:launch') {
+        const channel = this.database.forgeChannel(guildId);
+        if (!channel || (interaction.channel_id ?? interaction.channel?.id) !== channel) {
+          return this.reply('Kuźnię otworzysz z aktualnego kanału gry.');
+        }
+        return { type: 12 };
+      }
+      if (interaction.type === 2 && interaction.data?.name === 'panel') {
+        this.administrator(interaction);
+        const panel = interaction.data.options?.[0]?.name;
+        if (panel === 'records') return new RecruitingCommands(fetch, this.database.recordScreenshots).panel(interaction, WeeklyReminders.tokenFromEnvironment());
+        if (panel === 'vacation') return await new VacationCommands(this.database.vacations).publishPanel(interaction);
+        throw new UserInputError('Wybierz panel do opublikowania.');
+      }
+      if (interaction.type === 2 && interaction.data?.name === 'vacation') {
+        this.administrator(interaction);
+        const vacations = new VacationCommands(this.database.vacations);
+        const option = interaction.data.options?.[0];
+        if (option?.name === 'list') return vacations.list(guildId, userId, now);
+        if (option?.name === 'add') return vacations.addForPlayer(interaction, now, this, option);
+        return await vacations.publishPanel(interaction);
+      }
+      if (interaction.type === 2 && interaction.data?.name === 'recruiting') {
+        this.administrator(interaction);
+        return new RecruitingCommands(fetch, this.database.recordScreenshots).panel(interaction, WeeklyReminders.tokenFromEnvironment());
+      }
+      if (RecordScreenshots.handles(interaction)) {
+        return new RecordScreenshots(this.database.recordScreenshots, WeeklyReminders.tokenFromEnvironment(),
+          { applicationId: interaction.application_id }).handle(interaction);
+      }
+      if (interaction.type === 3 && /^recruiting:open(?::\d{1,20}:\d{1,20})?$/.test(interaction.data?.custom_id)) {
+        const recruiting = new RecruitingCommands();
+        const form = recruiting.open(interaction);
+        void recruiting.addSortButton(interaction, WeeklyReminders.tokenFromEnvironment())
+          .catch(error => console.error('Recruitment panel update failed:', error.message));
+        return form;
+      }
+      if (interaction.type === 5 && /^recruiting:submit(?::\d{1,20}:\d{1,20})?$/.test(interaction.data?.custom_id)) {
+        return new RecruitingCommands(fetch, this.database.recordScreenshots).submit(interaction, WeeklyReminders.tokenFromEnvironment());
+      }
       this.database.ensure(guildId, now);
       // The war list button in menus is active on Sunday and whenever this week already has an official list.
       Navigation.officialWarList = !!this.mobile?.warLists.official(guildId);
@@ -121,6 +195,13 @@ export class CommandService {
             this.mobile.revoke(guildId, userId);
             return this.reply('Odłączono wszystkie telefony od Twoich danych na tym serwerze.');
           }
+          // Only clan members may connect the app (user decision 2026-12-05): a participation role from /setup, a
+          // management role or Administrator. Leaving the server or the clan disconnects the phone at its next request.
+          const roles = interaction.member.roles ?? [];
+          const admin = /^\d+$/.test(interaction.member.permissions ?? '') && (BigInt(interaction.member.permissions) & 8n) === 8n;
+          if (!admin && !ParticipationReminders.inClan(roles, this.database.participationRoles(guildId)) &&
+              !roles.some(role => this.database.managementRoles(guildId).includes(role)))
+            return this.reply('Botysław Skaner jest tylko dla członków klanu. Poproś zarząd o rolę klanową i spróbuj ponownie.');
           const code = this.mobile.code(guildId, userId, interaction.member.nick ?? user.global_name ?? user.username);
           return this.reply(`**📱 Połącz Botysław Skaner**\nW aplikacji wybierz **Opcje → Połącz z Discordem** i wklej ten jednorazowy kod:\n\n\`${code}\`\n\nWażny 10 minut. Nie udostępniaj go innym. Telefon będzie aktualizował tylko Twoje dane na tym serwerze. Nowe połączenie zastąpi stare. Cofnięcie dostępu: **/mobile revoke**.`);
         }
@@ -162,10 +243,11 @@ export class CommandService {
         }
         const sub = options[0];
         if (name === 'report') {
+          if (sub?.name === 'ascensions') return this.ascensionRankingMenu(userId);
           if (sub?.name === 'donations') return this.reply(this.donationReport(guildId,userId,now));
           if (sub?.name === 'clan-ranking') {
             if (!this.mobile) throw new UserInputError('Ranking klanu jest niedostępny.');
-            return this.warReportReply(this.mobile.clanRankings.report(guildId,userId),interaction);
+            return this.rankingReply(guildId, userId, interaction);
           }
           if (['war-list','war-test','war-list-preview'].includes(sub?.name)) {
             if (!this.mobile) throw new UserInputError('Lista wojenna nie jest dostępna.');
@@ -202,6 +284,9 @@ export class CommandService {
         }
       }
       if (interaction.type === 3 || interaction.type === 5) {
+        if (interaction.data.custom_id?.startsWith('vacation:')) {
+          return new VacationCommands(this.database.vacations).handle(interaction, now, this);
+        }
         if (interaction.type === 3 && ['welcome:help', 'welcome:start'].includes(interaction.data.custom_id)) {
           return this.handle({ ...interaction, type: 2, data: { name: interaction.data.custom_id.split(':')[1] } }, now);
         }
@@ -214,12 +299,26 @@ export class CommandService {
           const [first, ...rest] = view.chunks;
           return { response: this.reply(first), followUps: rest.map(chunk => this.reply(chunk).data) };
         }
+        if (kind === 'ascension-rank' && action === 'show' && interaction.type === 3) {
+          const values = interaction.data.values ?? [];
+          const categories = Ascension.ordered(values);
+          if (!categories.length || categories.length !== values.length) throw new UserInputError('Wybierz dostępne kategorie.');
+          const token = WeeklyReminders.tokenFromEnvironment();
+          if (!token) throw new UserInputError('Raport wzniesień wymaga dostępu bota do listy członków Discorda.');
+          return { response: { type: 5, data: { flags: 64 } }, complete: async () => {
+            const discord = new ParticipationReminders(this.database, token);
+            const ranks = await discord.ascensions(guildId);
+            const [first, ...rest] = this.reports.ascensionRankings(snapshot(), categories, ranks);
+            const allowed_mentions = { parse: [] };
+            return { ...first, allowed_mentions, additionalMessages: rest.map(message => ({ ...message, allowed_mentions })) };
+          } };
+        }
         if (kind === 'resource-pick' && interaction.type === 3) {
           if (rawPage !== this.database.calendar.cycle(now).id) throw new UserInputError('Panel wygasł. Otwórz raport ponownie.');
           const keys = interaction.data.values;
           const allowed = ReportService.resourceOptions().map(([key]) => key);
           if (action !== 'show' || !Array.isArray(keys) || !keys.length || new Set(keys).size !== keys.length || keys.some(key => !allowed.includes(key))) throw new UserInputError('Wybierz zasoby z listy.');
-          return this.reply(this.reports.render('selected-resources', { ...snapshot(), resourceKeys: allowed.filter(key => keys.includes(key)) }, userId, now));
+          return this.reportReply('selected-resources', { ...snapshot(), resourceKeys: allowed.filter(key => keys.includes(key)) }, userId, now);
         }
         if (['report-days', 'report-show'].includes(kind) && interaction.type === 3) {
           if (!ReportDays.kinds.includes(action)) throw new UserInputError('Nieznany raport.');
@@ -247,10 +346,25 @@ export class CommandService {
         }
         if (kind === 'setup' && interaction.type === 3) {
           this.management(interaction);
+          if (action === 'vacation-role' || action === 'save-vacation-role') {
+            this.administrator(interaction);
+            const vacations = new VacationCommands(this.database.vacations);
+            if (action === 'vacation-role') return this.reply(vacations.settings(userId, guildId), 7);
+            const values = interaction.data.values;
+            if (!Array.isArray(values) || values.length > 1) throw new UserInputError('Wybierz jedną rolę.');
+            const id = values[0] ?? null;
+            const role = interaction.data.resolved?.roles?.[id];
+            if (id !== null && (id === guildId || role?.id !== id || role.managed ||
+                !/^\d+$/.test(role.permissions ?? '') || (BigInt(role.permissions) & 8n) !== 0n)) {
+              throw new UserInputError('Wybierz osobną rolę urlopową bez uprawnienia Administrator.');
+            }
+            this.database.vacations.setRole(guildId, id);
+            return this.reply(vacations.settings(userId, guildId, id ? 'Zapisano rolę urlopową.\n' : 'Wyłączono rolę urlopową.\n'), 7);
+          }
           if (action === 'donations') return this.reply(this.donationReport(guildId,userId,now),7);
           if (action === 'clan-ranking') {
             if (!this.mobile) throw new UserInputError('Ranking klanu jest niedostępny.');
-            return this.warReportReply(this.mobile.clanRankings.report(guildId,userId, /^[0-2]$/.test(rawPage ?? "") ? Number(rawPage) : 0),interaction,7);
+            return this.rankingReply(guildId, userId, interaction, /^[0-2]$/.test(rawPage ?? '') ? Number(rawPage) : 0, 7);
           }
           if (action === 'missing') return this.missingReport(interaction, now);
           if (action === 'participants') return this.reply(ServerSetup.participationPanel(userId, guildId, this.database), 7);
@@ -273,16 +387,49 @@ export class CommandService {
           }
           if (action === 'home') return this.reply(ServerSetup.panel(userId, guildId, this.database, this.orders, now), 7);
           if (action === 'channel') return this.reply(ServerSetup.channelPanel(userId, guildId, this.database), 7);
+          if (['forge-champion', 'save-forge-champion', 'clear-forge-champion', 'auto-forge-champion'].includes(action)) {
+            this.administrator(interaction);
+            let notice = '';
+            if (action === 'save-forge-champion') {
+              const values = interaction.data.values;
+              const id = values?.[0];
+              const member = interaction.data.resolved?.members?.[id];
+              const selected = interaction.data.resolved?.users?.[id];
+              if (!Array.isArray(values) || values.length !== 1 || !member || selected?.id !== id || selected.bot) {
+                throw new UserInputError('Wybierz jednego uczestnika tego serwera.');
+              }
+              this.database.setForgeChampion(guildId, { userId: id }, now);
+              notice = 'Ustawiono mistrza ręcznie.';
+            } else if (action === 'clear-forge-champion') {
+              this.database.setForgeChampion(guildId, { userId: null }, now);
+              notice = 'Usunięto tytuł mistrza w tym tygodniu.';
+            } else if (action === 'auto-forge-champion') {
+              this.database.setForgeChampion(guildId, { automatic: true }, now);
+              notice = 'Przywrócono wybór mistrza z rankingu.';
+            }
+            return this.reply(ServerSetup.forgeChampionPanel(userId, guildId, this.database, now, notice), 7);
+          }
+          if (action === 'forge-channel') return this.reply(ServerSetup.forgeChannelPanel(userId, guildId, this.database), 7);
+          if (action === 'control-channel') return this.reply(ServerSetup.controlChannelPanel(userId, guildId, this.database), 7);
           if (action === 'roles' || action === 'target') {
             const panel = action === 'roles' ? this.orders.setup(userId, guildId) : this.orders.targetSetup(userId, guildId);
             return this.reply(panel, 7);
           }
-          if (action === 'save-channel') {
+          if (['save-channel', 'save-forge-channel', 'save-control-channel'].includes(action)) {
             const values = interaction.data.values;
             if (!Array.isArray(values) || values.length > 1) throw new UserInputError('Wybierz jeden kanał.');
             const id = values[0] ?? null;
             const channel = interaction.data.resolved?.channels?.[id];
             if (id !== null && (!channel || channel.id !== id || ![0, 5].includes(channel.type) || (channel.guild_id && channel.guild_id !== guildId))) throw new UserInputError('Wybierz kanał tekstowy tego serwera.');
+            if (action === 'save-forge-channel') {
+              this.database.setForgeChannel(guildId, id);
+              return this.reply(ServerSetup.forgeChannelPanel(userId, guildId, this.database,
+                id ? 'Zapisano kanał Kuźni. Panel „Zagraj w Kuźnię” pojawi się na dole kanału.' : 'Wyłączono publikowanie Kuźni.'), 7);
+            }
+            if (action === 'save-control-channel') {
+              this.database.recordScreenshots.control.setChannel(guildId, id);
+              return this.reply(ServerSetup.controlChannelPanel(userId, guildId, this.database, id ? 'Zapisano kanał kontroli.' : 'Wyłączono wysyłkę kontroli.'), 7);
+            }
             this.database.setReminderChannel(guildId, id);
             return this.reply(ServerSetup.channelPanel(userId, guildId, this.database, id ? 'Zapisano kanał przypomnień.' : 'Przypomnienia wyłączone.'), 7);
           }
@@ -368,10 +515,11 @@ export class CommandService {
           }
           if (action === 'clan-ranking') {
             if (!this.mobile) throw new UserInputError('Ranking klanu jest niedostępny.');
-            return this.warReportReply(this.mobile.clanRankings.report(guildId,userId, /^[0-2]$/.test(rawPage ?? "") ? Number(rawPage) : 0),interaction,7);
+            return this.rankingReply(guildId, userId, interaction, /^[0-2]$/.test(rawPage ?? '') ? Number(rawPage) : 0, 7);
           }
           if (action === 'donations') return this.reply(this.donationReport(guildId,userId,now),7);
           if (action === 'clan-tech') return this.reply({content:this.techView(snapshot().tech),embeds:[],components:Navigation.all(userId)},7);
+          if (action === 'ascensions') return this.ascensionRankingMenu(userId);
           if (action === 'missing') return this.missingReport(interaction, now);
           if (ReportDays.kinds.includes(action)) return this.reply(ReportDays.panel(action, userId, this.database.calendar, now), 7);
           if (action === 'selected') return this.reply(this.selectedReports.open(userId, guildId, snapshot(), this.database.calendar, now), 7);

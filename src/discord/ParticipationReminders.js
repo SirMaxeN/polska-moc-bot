@@ -60,7 +60,33 @@ export class ParticipationReminders {
     return Ascension.members(roles, members, this.database.ascensionRoles(guildId));
   }
 
-  /** Management: a role chosen in /setup → Role zarządu, the server owner, or a role with the Administrator permission. */
+  /** Discord role names that always count as management (clan ranks), next to the roles chosen in /setup. */
+  static managementNames = ['kapitan', 'dowódca', 'lider', 'moderator', 'r1'];
+
+  /**
+   * Management: a role chosen in /setup → Role zarządu, a role named like a clan management rank (Kapitan, Dowódca,
+   * Lider, Moderator, R1), the server owner, or a role with the Administrator permission. Read live from Discord.
+   */
+  /** Clan member: one of the participation roles from /setup (anyone on the server when none are chosen). */
+  static inClan(roles, participationRoles) {
+    return !participationRoles.length || (roles ?? []).some(role => participationRoles.includes(role));
+  }
+
+  /**
+   * 'member', 'outsider' (on the server without a clan or management role) or 'gone' (left the server).
+   * Throws when Discord cannot answer, so the caller can decide what an outage means.
+   */
+  async membership(guildId, userId) {
+    const response = await this.request(`https://discord.com/api/v10/guilds/${guildId}/members/${userId}`, {
+      headers: { Authorization: `Bot ${this.token}` }, signal: AbortSignal.timeout(8000), redirect: 'error',
+    });
+    if (response.status === 404) return 'gone';
+    if (!response.ok) throw new Error(`Discord member lookup failed: ${response.status}`);
+    const member = await response.json();
+    if (ParticipationReminders.inClan(member.roles, this.database.participationRoles(guildId))) return 'member';
+    return await this.isManager(guildId, userId) ? 'member' : 'outsider';
+  }
+
   async isManager(guildId, userId) {
     const response = await this.request(`https://discord.com/api/v10/guilds/${guildId}/members/${userId}`, {
       headers: { Authorization: `Bot ${this.token}` }, signal: AbortSignal.timeout(8000), redirect: 'error',
@@ -75,8 +101,10 @@ export class ParticipationReminders {
     }).then(r => r.ok ? r.json() : null).catch(() => null);
     if (guild?.owner_id && guild.owner_id === userId) return true;
     const roles = await this.guildRoles(guildId);
-    const administrator = new Set(roles.filter(role => (BigInt(role.permissions ?? '0') & 8n) === 8n).map(role => role.id));
-    return member.roles?.some(role => administrator.has(role)) ?? false;
+    const name = role => String(role.name ?? '').normalize('NFKC').trim().toLocaleLowerCase('pl');
+    const privileged = new Set(roles.filter(role => (BigInt(role.permissions ?? '0') & 8n) === 8n
+      || ParticipationReminders.managementNames.includes(name(role))).map(role => role.id));
+    return member.roles?.some(role => privileged.has(role)) ?? false;
   }
 
   static withAscensions(snapshot, map) {

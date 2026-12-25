@@ -64,6 +64,14 @@ test('consolidated setup is admin/owner restricted and persists one text-channel
   await commands.handle(participants, now);
   assert.deepEqual(db.participationRoles(guild), ['1540267344209907732']);
   db.setParticipationRoles(guild, []);
+  const control = click('save-control-channel', [channel], { channels: { [channel]: { id: channel, type: 0, guild_id: guild } } });
+  await commands.handle({ ...control, member: { ...base.member, permissions: '0' } }, now);
+  assert.equal(db.recordScreenshots.control.channel(guild), null);
+  assert.match((await commands.handle(control, now)).data.content, /Zapisano kanał kontroli/);
+  assert.equal(db.recordScreenshots.control.channel(guild), channel);
+  assert.equal(db.reminderChannel(guild), undefined);
+  await commands.handle(click('save-control-channel', []), now);
+  assert.equal(db.recordScreenshots.control.channel(guild), null);
   const save = click('save-channel', [channel], { channels: { [channel]: { id: channel, type: 0, guild_id: guild } } });
   await commands.handle({ ...save, member: { ...base.member, permissions: '0' } }, now);
   assert.equal(db.reminderChannel(guild), undefined);

@@ -17,5 +17,10 @@
     "diagnostics:pull": "node scripts/pull-diagnostics.js",
     "supporters": "node scripts/push-supporters.js",
     "check:repo": "node scripts/RepositoryAudit.js"
+  },
+  "dependencies": {
+    "@resvg/resvg-wasm": "2.6.2",
+    "@tesseract.js-data/eng": "1.0.0",
+    "tesseract.js-core": "7.0.0"
   }
 }

@@ -15,7 +15,7 @@ export class WarLists {
   const weekStart=calendar?calendar.boundary(calendar.cycle(new Date(this.clock())).monday).getTime():-Infinity;
   const preview=find('TEST');
   const shown=real??(preview&&Date.parse(preview.created_at)>=weekStart?preview:null);
-  return {war_day:day,locked:!!real,reason:real?'Lista na tę wojnę została już utworzona. Nie nadpisujemy jej.':null,list_updated_at:shown?.created_at??null,list_sunday:!!real,can_override:device.manager===true};
+  return {war_day:day,locked:!!real,reason:real?'Lista na tę wojnę została już utworzona. Nie nadpisujemy jej.':null,list_updated_at:shown?.created_at??null,list_sunday:!!real,can_override:device.manager===true,manager:device.manager===true};
  }
  save(device,body,testMode=false,brawlOnly=false) {
   const {day}=this.current(device,testMode);

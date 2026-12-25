@@ -9,6 +9,39 @@ import { WarCalendar } from '../src/domain/WarCalendar.js';
 import { ScoringService } from '../src/domain/ScoringService.js';
 import { MobileSync } from '../src/http/MobileSync.js';
 import { Supporters } from '../src/http/Supporters.js';
+import { mergeSupporters, validateSupporters } from '../scripts/SupportersMerge.js';
+
+const supporterList = (...supporters) => ({ title: 'Thank you', supporters });
+
+test('sync merges edits on both sides, keeps server order and respects deletions', () => {
+  const base = supporterList('First', 'Removed locally', 'Removed on server', 'Repeated');
+  const local = supporterList('First', 'Removed on server', 'Repeated', 'Local addition');
+  const server = supporterList('Repeated x2', 'First', 'Removed locally', 'Server addition');
+  assert.deepEqual(mergeSupporters(base, local, server), {
+    list: supporterList('Repeated x2', 'First', 'Server addition', 'Local addition'),
+    conflicts: [],
+  });
+});
+
+test('sync flags incompatible edits to one supporter and does not propose a merged list', () => {
+  const base = supporterList('Repeated', 'Removed');
+  const local = supporterList('Repeated x2');
+  const server = supporterList('Repeated x3', 'Removed x2');
+  const result = mergeSupporters(base, local, server);
+  assert.equal(result.list, undefined);
+  assert.deepEqual(result.conflicts, [
+    'repeated: local = Repeated x2, server = Repeated x3',
+    'removed: local = (removed), server = Removed x2',
+  ]);
+});
+
+test('sync can initialize from identical lists and requires a known base when they differ', () => {
+  const local = supporterList('First', 'Second');
+  assert.deepEqual(mergeSupporters(null, local, supporterList('First', 'Second')), { list: local, conflicts: [] });
+  assert.match(mergeSupporters(null, local, supporterList('First')).conflicts[0], /No previous sync/);
+  assert.deepEqual(mergeSupporters(local, supporterList('Second', 'First'), local).list.supporters, ['Second', 'First']);
+  assert.throws(() => validateSupporters(supporterList('Name', 'name x2'), 'local'), /Duplicate/);
+});
 
 test('the shipped supporters list is valid', () => {
   const list = new Supporters(new URL('../config/supporters.json', import.meta.url)).read();

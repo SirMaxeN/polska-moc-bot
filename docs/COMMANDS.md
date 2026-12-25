@@ -1,6 +1,54 @@
 # Command reference
 
-All commands use English names. Responses are Polish and visible only to the requesting user. Commands work inside a Discord server.
+All commands use English names and work inside a Discord server. Responses are in Polish. The activity report is posted in the channel where it was requested.
+
+## Server activity
+
+`/activity` requires the Discord Administrator permission. It ranks the human authors of messages still present in the server's available history through the time of the request. The scan covers message channels and active and archived threads, including forum posts, wherever the bot has access. Bots, webhooks and system messages are excluded. The bot posts the total for each author in the invoking channel without pinging anyone.
+
+The bot needs View Channel and Read Message History for the history it scans, and permission to send messages in the invoking channel or thread. Manage Threads gives the bot access to private threads it has not joined. The report can take longer on servers with extensive history.
+
+The first run also stores per-channel author totals and a message cutoff in SQLite. Later runs reuse those totals, scan only newer messages in previously scanned channels, and scan the full history of newly discovered channels and threads. The bot stores counts and IDs. Deleting individual older messages does not retroactively recalculate cached totals.
+
+The ranking only lists current server members, including members without access to the channel where the command was invoked. It displays their current Discord names.
+
+## Recruiting
+
+Administrators can post the public recruitment panel with `/panel records`. This creates a **Rozmowa** thread above the banner and **Zgłoś gracza** button. Members can search for a server member or type any in-game name. Typed names take precedence. Each submission posts the name without mentions and opens a public **Kartoteka** thread. The bot forwards ordinary channel messages posted after that panel was initially published to **Rozmowa**, deleting each original only after Discord confirms the forward. Thread starters and recruitment panels are excluded. The bot then reposts the panel at the bottom. It needs Send Messages, Attach Files, Read Message History, Manage Messages, Create Public Threads and Send Messages in Threads in the panel channel.
+
+Each player name has one record per channel. If a record exists, the submitter receives a private link to it. Forwarding messages written by other members requires the Message Content Intent in the Discord application settings. The bot posts the author's Discord name without notifying them, followed by the forwarded message.
+
+### Screenshot sorting
+
+**Posortuj screeny** on the panel sorts the whole channel. Nothing is sorted without pressing it. Profile screenshots are moved to the matching player's record; other messages posted since the first panel, including ordinary pictures, are moved to **Rozmowa**. The member who pressed the button privately sees the result.
+
+The bot reads the in-game name from the image on the server, without an external service, and compares it with the existing records. It forgives lookalike characters (`I`, `l`, `1`; `O`, `0`) and small differences in names of at least eight characters. Several screenshots in one message are sorted separately.
+
+Answering a question also moves the conversation around it to **Rozmowa**; other open questions and pictures that nobody has sorted yet stay.
+
+The copy in the record keeps the author, the original time and the text. The original is deleted only after every attachment of the message is confirmed in a record. If no single record clearly matches, the bot asks with buttons: choose the closest record, create a new one, correct the name, or leave the screenshot in the channel. A new record is never created without this confirmation. The message stays until the question is answered; if the question was deleted, the next sort asks again. A confirmed choice is remembered for the next screenshot with the same reading.
+
+The result names every open question with a link to it. Questions are ordinary messages on the channel: anyone who can write there may answer, and a question disappears once it is answered. The copy in the record notes who chose the record.
+
+Under each filed screenshot a separate message in the player's record says what changed in the equipment, or that nothing did. Sorting sends no notifications. The bot compares each new screenshot with the player's previous one: item levels (`Lv.`) and the item pictures. The record also says when there is no earlier readable screenshot to compare with.
+
+### Clan check from the phone
+
+`/setup → Kanał kontroli` selects the channel that receives screenshots from **Kontrola klanu** in Botysław Skaner; it must have the records panel. Only management can start it. The app uploads one profile screenshot per member; the bot posts them ten to a message, without notifications, and then sorts the channel, exactly like **Posortuj screeny**.
+
+This needs the Message Content Intent in addition to the panel permissions. A panel published before the button existed gains it the first time someone presses **Zgłoś gracza**.
+
+## Vacations
+
+Administrators select a dedicated role under `/setup → Rola urlopowa`. Only the server owner can post the public request panel with `/panel vacation`. Members can use the posted panel to pick the year and month of the start and end dates in the private calendar, type the day of each month, and enter a reason. Submitting publishes the dates and reason in the channel without pinging anyone and starts a discussion thread from the announcement. The bot needs Send Messages and Create Public Threads in the panel channel. Both dates are inclusive in Europe/Warsaw. Overlapping requests for one member are blocked.
+
+The bot grants the configured role on the first day and removes it after the last day or cancellation of the active vacation. After the last day or cancellation, it deletes the announcement from the main channel and archives and locks the discussion thread. The bot needs Manage Roles and its highest role must sit above the vacation role. It needs Manage Threads to archive and lock discussions. The panel's cancellation button lists the member's active and future requests so they can cancel a single vacation or all future vacations. Administrators can privately view and cancel any member's active or planned request through `/vacation list`. The selection menu shows the player's Discord name and the dates for each request.
+
+Administrators can use `/vacation add player` to submit a vacation on behalf of a server member. The calendar is private and the announcement is posted in the channel where the command was invoked. The private form closes after successful publication.
+
+Members select a preset reason or open a text field with Other. The first message in the discussion greets the player by name and attaches the artwork. The leisure trip and family vacation presets have illustrations for each starting season. Other presets have a dedicated illustration, and custom reasons use shuffled seasonal banners without repeats within the same round and season.
+
+After a vacation ends, the bot deletes its record if Discord confirms that the player is no longer a member. Announcement cleanup continues even when the record has already been deleted.
 
 ## Player resources
 
@@ -18,6 +66,7 @@ Change the desired fields and submit the form. Blank fields preserve saved value
 |---|---|
 | /report player | Own resources and potential for all six days, category subtotals and unit rates |
 | /report clan | Daily sums for all players with resources entered this cycle |
+| /report ascensions | Opens a category picker. Each selected category ranks members with its matching ascension role and saved resources by potential in their best war day |
 | /report clan-details | Select war days (current day by default, multiple days or all); each player's potential and update time, with clan totals |
 | /report selected | Choose entered players and a war day; show each resource stock, points per resource on that day, player totals and combined resource/point sums |
 | /report updated | Players who first entered or updated resources since today's 00:00 UTC game reset, including their update times |

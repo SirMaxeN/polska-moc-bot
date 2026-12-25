@@ -5,6 +5,8 @@ import { Navigation } from './Navigation.js';
 import { ParticipationReminders } from './ParticipationReminders.js';
 import { DailyReminders } from './DailyReminders.js';
 import { WarCalendar } from '../domain/WarCalendar.js';
+import { VacationRoles } from './VacationRoles.js';
+import { VacationAnnouncements } from './VacationAnnouncements.js';
 
 export class WeeklyReminders {
   constructor(database, { token, request = fetch, logger = console } = {}) {
@@ -13,6 +15,8 @@ export class WeeklyReminders {
     this.request = request;
     this.logger = logger;
     this.running = false;
+    this.vacationRoles = database.vacations && token ? new VacationRoles(database.vacations, token, request, logger) : null;
+    this.vacationAnnouncements = database.vacations && token ? new VacationAnnouncements(database.vacations, token, request, logger) : null;
   }
 
   static tokenFromEnvironment() {
@@ -36,6 +40,8 @@ export class WeeklyReminders {
       this.database.checkAll(now);
       this.database.queueDailyReminders(now);
       if (!this.token) return;
+      try { await this.vacationRoles?.run(now); }
+      catch (error) { this.logger.error('Vacation role synchronization failed:', error.code ?? error.name); }
       // Bound each run so maintenance and sleeping-host recovery remain short.
       for (let index = 0; index < 20; index++) {
         const job = this.database.claimReminder(now);
@@ -79,6 +85,7 @@ export class WeeklyReminders {
           break;
         }
       }
+      await this.vacationAnnouncements?.run(now);
     } finally { this.running = false; }
   }
 }

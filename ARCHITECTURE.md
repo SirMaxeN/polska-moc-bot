@@ -10,7 +10,9 @@ SQLite defaults to data/bot.sqlite, on persistent local storage outside public d
 
 Before operations compare current Warsaw cycle with saved cycle; atomically clear stale resource entries once. Preserve costs and tech. Cost-only updates never create resource entries. Season reset clears resources/tech/cost atomically. Back up before season reset using SQLite online backup. Production daily retention/off-host recovery remains to configure. Database, backups, logs and environment files are ignored by Git.
 
-If hosting uses multiple instances or unreliable SQLite locking, migrate storage to MySQL/MariaDB before launch; never maintain two sources of truth. Roster-based reports fetch guild-wide members with Server Members Intent and a short in-memory cache. No message-content intent or channel history is required. Runtime admin checks apply to commands, buttons and modals. Responses disable mentions.
+If hosting uses multiple instances or unreliable SQLite locking, migrate storage to MySQL/MariaDB before launch; never maintain two sources of truth. Roster-based reports fetch guild-wide members with Server Members Intent and a short in-memory cache. The recruitment records channel is the exception: it reads channel history and needs the Message Content Intent. Runtime admin checks apply to commands, buttons and modals. Responses disable mentions.
+
+Profile screenshot sorting runs only from the panel button. ProfileImage locates the profile window and isolates the name, ProfileWorker runs resvg and Tesseract WASM off the main thread, RecordNames decides the match, and RecordScreenshots files or asks. RecordScreenshotStore keeps a per-channel lease, screenshot states and learned names.
 
 Tests: parsing, accepted scoring example, clan aggregation, atomic updates, isolation, permissions, reset/cost persistence, Warsaw/DST boundaries and signed HTTP. Deployment: real Discord validation, restarts and cold-start response time.
 

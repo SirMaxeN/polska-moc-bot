@@ -138,3 +138,33 @@ test('guild roster requests coalesce across channels and failed loads are not ca
   const [a, b] = await Promise.all([new ParticipationReminders(db, 'token', request).members(guild), new ParticipationReminders(db, 'token', request).members(guild)]);
   assert.deepEqual(a, b); assert.equal(requests, 2);
 });
+
+test('management is read live from Discord: clan rank names count next to /setup roles, others do not', async t => {
+  const db = new Database(':memory:', new WarCalendar()); t.after(() => db.close());
+  const guild = '1540254259348512848';
+  const roles = [
+    { id: '100000000000000001', name: 'Kapitan', permissions: '0' }, { id: '100000000000000002', name: 'DOWÓDCA', permissions: '0' },
+    { id: '100000000000000003', name: 'Lider', permissions: '0' }, { id: '100000000000000004', name: 'Moderator', permissions: '0' },
+    { id: '100000000000000005', name: 'R1', permissions: '0' }, { id: '100000000000000006', name: 'Członek', permissions: '0' },
+    { id: '100000000000000007', name: 'R2', permissions: '0' },
+  ];
+  const member = { u1: ['100000000000000001'], u2: ['100000000000000002'], u3: ['100000000000000003'], u4: ['100000000000000004'],
+    u5: ['100000000000000005'], plain: ['100000000000000006', '100000000000000007'] };
+  const request = async url => {
+    const user = url.match(/members\/(\w+)$/)?.[1];
+    if (user) return { ok: true, json: async () => ({ roles: member[user] ?? [] }) };
+    if (url.endsWith('/roles')) return { ok: true, json: async () => roles };
+    return { ok: true, json: async () => ({ owner_id: 'owner' }) };
+  };
+  const service = new ParticipationReminders(db, 'token', request);
+  for (const user of ['u1', 'u2', 'u3', 'u4', 'u5']) assert.equal(await service.isManager(guild, user), true, user);
+  assert.equal(await service.isManager(guild, 'plain'), false);
+  assert.equal(await service.isManager(guild, 'owner'), true);
+});
+
+test('clan membership follows the participation roles from /setup', () => {
+  assert.equal(ParticipationReminders.inClan(['1'], []), true);
+  assert.equal(ParticipationReminders.inClan(['1', '2'], ['2']), true);
+  assert.equal(ParticipationReminders.inClan(['3'], ['2']), false);
+  assert.equal(ParticipationReminders.inClan(undefined, ['2']), false);
+});

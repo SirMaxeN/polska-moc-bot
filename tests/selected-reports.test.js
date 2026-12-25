@@ -42,14 +42,32 @@ test('all resource and daily report rosters use Polish nickname order without mu
 
 test('resource picker shows the chosen resources for every saved player', async t => {
   const { db, commands } = fixture(t);
-  db.update('22', '11', 'Ala', { hammers: 8, gems: 0 }, now);
-  db.update('22', '12', 'Bartek', { hammers: 4 }, now);
+  db.update('22', '11', 'Ala', { hammers: 4, gems: 0 }, now);
+  db.update('22', '12', 'Bartek', { hammers: 8 }, now);
   const picker = await commands.handle(interaction({ name: 'report', options: [{ name: 'selected-resources', type: 1 }] }), now);
   const select = controls(picker).find(component => component.type === 3);
   const response = await commands.handle(interaction({ custom_id: select.custom_id, values: ['gems', 'hammers'] }, 3), now);
-  assert.deepEqual(fields(response.data).map(field => field.name), ['Ala', 'Bartek']);
-  assert.match(fields(response.data)[0].value, /^\u00a0{5}\S+ Młotki: \*\*8\*\*\n\u00a0{5}💎 Diamenty: \*\*0\*\*$/);
-  assert.match(fields(response.data)[1].value, /Diamenty: \*\*brak odczytu\*\*/);
+  const description = response.data.embeds[0].description;
+  assert.match(description, /Młotki · 💎 Diamenty/);
+  assert.match(description, /🟥 Bartek — \*\*8\*\* · \*\*brak odczytu\*\*/);
+  assert.match(description, /🟧 Ala — \*\*4\*\* · \*\*0\*\*/);
+});
+
+test('resource picker keeps a 29-player report together and forwards every necessary continuation', async t => {
+  const { db, commands } = fixture(t);
+  const picker = await commands.handle(interaction({ name: 'report', options: [{ name: 'selected-resources' }] }), now);
+  const custom_id = controls(picker).find(component => component.type === 3).custom_id;
+  const add = index => db.update('22', String(index), `Gracz ${index}`, { hammers: index, gems: 0 }, now);
+  for (let index = 1; index <= 29; index++) add(index);
+  const short = await commands.handle(interaction({ custom_id, values: ['hammers'] }, 3), now);
+  assert.equal((short.data.embeds[0].description.match(/Gracz \d+ —/g) ?? []).length, 29);
+  for (let index = 30; index <= 150; index++) add(index);
+  const long = await commands.handle(interaction({ custom_id, values: ['hammers', 'gems'] }, 3), now);
+  assert.ok(long.followUps.length > 0);
+  const pages = [long.response.data, ...long.followUps].map(message => message.embeds[0].description);
+  assert.ok(pages.every(page => page.length <= 4096));
+  const rows = pages.flatMap(page => [...page.matchAll(/Gracz (\d+) — \*\*(\d+)\*\* · \*\*0\*\*/g)]);
+  assert.deepEqual(rows.map(row => [Number(row[1]), Number(row[2])]), Array.from({ length: 150 }, (_, index) => [150 - index, 150 - index]));
 });
 
 test('selection spans roster pages, preserves choices on day changes and calculates only selected players', async t => {

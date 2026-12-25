@@ -9,9 +9,9 @@ The updater uses the existing WinSCP site `srv80270@h51.seohost.pl`, forces expl
 The updater:
 
 1. Runs all local tests and stops on failure.
-2. Builds a small allowlisted runtime directory, excluding `.env`, databases, backups, documentation, tests and old release packages.
-3. Downloads the currently deployed code into the local release's `previous-server-code` directory before overwriting anything.
-4. Uploads every approved runtime file, including same-size changes. Remote files are not automatically deleted.
+2. Builds a small allowlisted runtime directory, excluding `.env`, databases, backups, documentation, tests, old release packages and the live `config/supporters.json`.
+3. Compares the local and production supporters lists against the last successful sync. Independent edits are merged. When the lists already match, no upload is needed. A conflict stops deployment before code transfer. See the [supporters workflow](../README.md#supporters-list).
+4. Downloads the deployed runtime files into the local release's `previous-server-code` directory, then uploads approved runtime files, including same-size changes. Remote files are not automatically deleted.
 5. Uploads `tmp/restart.txt` last so Passenger restarts only after successful transfers.
 6. Checks that `https://komars.eu/discord/botyslaw-smith/health` reports the exact uploaded release ID (not merely HTTP 200) and registers the current slash commands using the local `.env` bot token.
 7. Saves a successful deployment receipt under the local ignored `deployment/release-*` directory.
@@ -28,7 +28,7 @@ node scripts/deploy.js --session="another saved site"
 node scripts/deploy.js --winscp="C:/Program Files/WinSCP/WinSCP.com"
 ```
 
-`--prepare-only` runs tests and prepares local files without connecting. `--preview` additionally connects and previews changes without remote writes. `--skip-register` deploys code without changing Discord command definitions. The CMD launcher accepts the same arguments.
+`--prepare-only` runs tests and prepares local files without connecting. `--preview` additionally connects and previews runtime changes without remote writes. Automatic supporters sync runs only during a real deployment using the default production site. `--skip-register` deploys code without changing Discord command definitions. The CMD launcher accepts the same arguments.
 
 Uploads overwrite files in place and are not an atomic release switch. A failed transfer may leave a partial code update; the restart marker and command registration are not attempted after a transfer failure. The prior server code is retained locally for recovery. A failed health check does not automatically restore code or databases. Database migrations may be forward-only, so review recovery before rolling back a release containing schema changes. Remove obsolete server code only after a separate scoped review; the updater never mirrors/deletes the whole application root.
 

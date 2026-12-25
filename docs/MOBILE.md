@@ -23,7 +23,17 @@ The Android companion can update the same seven values as the resource and cost 
 - Credential hashes and pairing-code hashes are stored in additive SQLite tables. Plain credentials are returned only at pairing and are never logged. Device credentials expire after 90 days. Expired entries are pruned.
 - Updates use the existing scoring validation and database transaction. The idempotency record is committed in the same transaction; retrying an acknowledged request does not rewrite its timestamp or resources.
 
-HTTP signature checks for Discord interactions remain unchanged. The new routes accept device credentials, never unsigned Discord interaction payloads. No image/video upload route exists.
+HTTP signature checks for Discord interactions remain unchanged. The new routes accept device credentials, never unsigned Discord interaction payloads. Images are accepted only by the clan check routes below (and the optional iOS diagnostic route).
+
+## Clan check
+
+All routes are `POST` with the device credential. The member's management role is read from Discord on every request; others get 403.
+
+- `/mobile/control-channel` returns `{ "status": "ready", "channel": "<name>" }`, or 409 with a message for the user when the channel is not set up.
+- `/mobile/control-upload` takes one JPEG (up to 4 MB) as the body, with `X-Botyslaw-Session` (UUID of the check) and `X-Botyslaw-Player` (1–3 digits). Repeating the same pair does not post the screenshot twice. The bot posts them in silent messages of up to ten; the last, incomplete one goes out when sorting starts. An optional `X-Botyslaw-Revision` (0–999, default 0) higher than the stored one replaces that player's screenshot, also in a message that is already posted; this is possible until sorting starts.
+- `/mobile/control-sort` starts sorting for the session; `/mobile/control-status` reports it. Both return `state` (`running`, `done`, `failed`) and the counts `filed`, `moved`, `failed`, `questions`, `compared`, `changed`, plus `error`.
+
+The server keeps an image only until its message is posted; images of an abandoned check are deleted when a later one arrives after 24 hours. It stores message identifiers, item levels and small outlines of the item pictures.
 
 ## Operational verification
 

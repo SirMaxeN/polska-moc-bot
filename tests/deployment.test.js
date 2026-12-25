@@ -11,12 +11,16 @@ test('deployment stages only runtime files, excludes credentials/data and restar
   const put = (name, value = 'test') => { const path = join(root, name); mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, value); };
   for (const path of Deployment.runtimeFiles) put(path);
   put('src/domain/Example.js'); put('src/.env', 'not-for-deployment');
+  put('config/supporters.json', 'managed on the server');
   put('.env', 'private'); put('data/bot.sqlite'); put('backups/snapshot.sqlite'); put('docs/example.md');
   const deployment = new Deployment(root, { prepareOnly: true });
   const manifest = deployment.prepare();
   assert.equal(manifest.length, Deployment.runtimeFiles.length + 2);
   assert.match(JSON.parse(readFileSync(join(deployment.stage, 'config/release.json'), 'utf8')).release, /^release-/);
   assert.ok(manifest.every(file => !/\.env|sqlite|backups|docs/.test(file.path)));
+  assert.ok(manifest.every(file => file.path !== 'config/supporters.json'));
+  assert.ok(manifest.some(file => file.path === 'assets/ocr/tesseract-core.cjs'));
+  assert.ok(manifest.every(file => !file.path.startsWith('node_modules/')));
   const commands = readFileSync(deployment.script, 'utf8');
   assert.ok(commands.includes('/discord_bots/botyslaw_smith/app'));
   assert.equal(Deployment.healthUrl, 'https://komars.eu/discord/botyslaw-smith/health');
@@ -34,6 +38,42 @@ test('deployment stages only runtime files, excludes credentials/data and restar
   assert.throws(() => new Deployment(root, { session: 'ftp://user:password@host' }));
 });
 
+test('production deploy merges supporters before transfer and stops on a merge error', async () => {
+  const winScp = 'C:/Tools/WinSCP.com';
+  const stages = [];
+  const deployment = new Deployment(process.cwd(), { winScp });
+  deployment.runNode = args => stages.push(args);
+  deployment.prepare = () => stages.push('prepare');
+  deployment.transfer = () => { stages.push('transfer'); throw new Error('Stop after transfer starts'); };
+  await assert.rejects(deployment.run(), /Stop after transfer starts/);
+  assert.deepEqual(stages, [
+    ['--test'], 'prepare', ['scripts/push-supporters.js', '--apply', `--winscp=${winScp}`], 'transfer',
+  ]);
+
+  stages.length = 0;
+  deployment.runNode = args => {
+    if (args.includes('--apply')) throw new Error('Supporters conflict');
+    stages.push(args);
+  };
+  await assert.rejects(deployment.run(), /Supporters conflict/);
+  assert.deepEqual(stages, [['--test'], 'prepare']);
+});
+
+test('read-only and alternate-site deployments never apply production supporters changes', async () => {
+  for (const options of [{ prepareOnly: true }, { preview: true }, { session: 'another saved site' }]) {
+    const deployment = new Deployment(process.cwd(), options);
+    const stages = [];
+    deployment.runNode = args => stages.push(args);
+    deployment.prepare = () => stages.push('prepare');
+    deployment.transfer = () => {
+      stages.push('transfer');
+      if (!options.preview) throw new Error('Stop after transfer starts');
+    };
+    if (options.session) await assert.rejects(deployment.run(), /Stop after transfer starts/);
+    else await deployment.run();
+    assert.deepEqual(stages, options.prepareOnly ? [['--test'], 'prepare'] : [['--test'], 'prepare', 'transfer']);
+  }
+});
 
 test('deployment rejects a healthy stale process until the expected release is running', async t => {
   const root = mkdtempSync(join(tmpdir(), 'deployment-health-'));

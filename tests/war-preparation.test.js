@@ -61,9 +61,10 @@ test('fifty long unmatchable names remain within Discord message limits',t=>{
 test('paired-phone HTTP status and upload are authenticated and shared lock survives another member',async t=>{
  const db=new Database(':memory:',new WarCalendar());t.after(()=>db.close());const now=Date.parse('2026-11-01T12:00:00Z');
  const announced=[];
- const mobile=new MobileSync(db,new ScoringService(),{clock:()=>now,announcer:{send:async(guild,day)=>announced.push([guild,day])}});
+ const mobile=new MobileSync(db,new ScoringService(),{clock:()=>now,isManager:async(_g,user)=>user!=='member',announcer:{send:async(guild,day)=>announced.push([guild,day])}});
  const token=mobile.pair({code:mobile.code('g','u','Player')}).token;
  const token2=mobile.pair({code:mobile.code('g','u2','Player2')}).token;
+ const member=mobile.pair({code:mobile.code('g','member','Member')}).token;
  t.after(()=>assert.deepEqual(announced,[['g','2026-11-01']],'only the first Sunday list is announced'));
  const server=createServer(async(req,res)=>{await mobile.receive(req,res,req.url,(res,status,data)=>{res.writeHead(status,{'content-type':'application/json'});res.end(JSON.stringify(data));});});
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));t.after(()=>new Promise(resolve=>server.close(resolve)));
@@ -74,6 +75,10 @@ test('paired-phone HTTP status and upload are authenticated and shared lock surv
  assert.equal((await send('war-list',body)).status,200);
  assert.equal((await (await send('war-status',{},token2)).json()).locked,true);
  assert.equal((await send('war-list',{...body,request_id:randomUUID()},token2)).status,409);
+ // War lists are management only: a member sees no button (manager false) and an upload is refused.
+ assert.equal((await (await send('war-status',{},member)).json()).manager,false);
+ assert.equal((await (await send('war-status',{})).json()).manager,true);
+ for(const route of ['war-list','war-test'])assert.equal((await send(route,{...body,request_id:randomUUID()},member)).status,403);
 });
 
 
@@ -177,7 +182,7 @@ test('preview war list disappears with the weekly reset and the start menu offer
 test('war status works outside Sunday and reports when the visible list was saved',t=>{
  const db=new Database(':memory:',new WarCalendar());t.after(()=>db.close());
  let now=Date.parse('2026-11-06T12:00:00Z');const lists=new WarLists(db,()=>now);const device={guild_id:'g',user_id:'u'};
- assert.deepEqual(lists.status(device),{war_day:null,locked:false,reason:null,list_updated_at:null,list_sunday:false,can_override:false});
+ assert.deepEqual(lists.status(device),{war_day:null,locked:false,reason:null,list_updated_at:null,list_sunday:false,can_override:false,manager:false});
  lists.save(device,{request_id:randomUUID(),observed_at:new Date(now).toISOString(),ours:[{name:'ally',power:100}],enemies:[{name:'enemy',power:90}],our_count:1,enemy_count:1,own_bonus:{damage:0,health:0}},true);
  assert.equal(lists.status(device).list_updated_at,new Date(now).toISOString());
  now=Date.parse('2026-11-08T12:00:00Z');
@@ -234,10 +239,16 @@ test('/copy war-list: only the official list, whole players only, each message a
 
 test('the @everyone announcement is followed by the list pages',async t=>{
  const db=new Database(':memory:',new WarCalendar());t.after(()=>db.close());
- const calls=[];const request=async(url,options)=>{calls.push(JSON.parse(options.body));return {ok:true,json:async()=>({id:'1'})};};
+ const calls=[];const request=async(url,options)=>{
+  const multipart=options.body instanceof FormData;
+  calls.push({payload:JSON.parse(multipart?options.body.get('payload_json'):options.body),file:multipart?options.body.get('files[0]'):null});
+  return {ok:true,json:async()=>({id:'1'})};
+ };
  db.setReminderChannel('900000000000000000','800000000000000000');
  const announcer=new WarAnnouncement(db,'token',{request,logger:{error(){}}});
  assert.equal(await announcer.send('900000000000000000','2026-11-08',null,[{embeds:[{description:'strona 1'}]},{embeds:[{description:'strona 2'}]}]),true);
- assert.equal(calls.length,3);assert.match(calls[0].content,/^@everyone/);
- assert.equal(calls[1].embeds[0].description,'strona 1');assert.equal(new Set(calls.map(c=>c.nonce)).size,3);
+ assert.equal(calls.length,3);assert.match(calls[0].payload.content,/^@everyone/);
+ assert.equal(calls[1].payload.embeds[0].description,'strona 1');
+ assert.equal(calls[1].file.name,'lista-wojenna.png');assert.equal(calls[1].file.type,'image/png');
+ assert.equal(calls[2].file,null);assert.equal(new Set(calls.map(c=>c.payload.nonce)).size,3);
 });

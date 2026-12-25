@@ -70,7 +70,7 @@ export class ClanRankings {
   const [saved]=this.history(guildId);
   return {ranking_updated_at:saved?new Date(saved.observed_at).toISOString():null,ranking_members:saved?JSON.parse(saved.payload).rows?.length??0:0};
  }
- report(guildId,userId,page=0,copy=false) {
+ report(guildId,userId,page=0,copy=false,includeImage=false) {
   const history=this.history(guildId);
   const selected=copy?history.findIndex(scan=>scan.request_id===page):Math.min(page,Math.max(0,history.length-1));
   const saved=history[selected];
@@ -125,7 +125,19 @@ export class ClanRankings {
    current+=(current&&!current.endsWith('\n\n')?'\n':'')+line;
   }
   embeds.push(current);
-  return {allowed_mentions,components:userId?[{type:1,components:[...(history.length>1?[
+  const rankingImage=includeImage?{
+   clan:WarReport.plain(clan),date:new Date(saved.observed_at).toISOString().slice(0,10),
+   label:selected===0?'Oficjalny ranking':'Archiwum',
+   rows:rows.map((p,i)=>{
+    const prior=positions?.get(identity(p.name));
+    const delta=prior===undefined?null:prior-i;
+    return {place:i+1,name:WarReport.plain(p.name),power:WarReport.power(p.power),
+     movement:!positions?'':delta===null?'NOWY':delta>0?`↑${delta}`:delta<0?`↓${-delta}`:'=',
+     wins:`${powerOnly(p)?'≈ ':''}${WarReport.number(p.points,1)}/${opponents}`,
+     rate:powerOnly(p)?'moc':`${winShare(p,opponents)}%`};
+   }),
+  }:null;
+  return {allowed_mentions,...(rankingImage?{rankingImage}:{}),components:userId?[{type:1,components:[...(history.length>1?[
     {type:2,style:selected>0?1:2,label:selected===1?'◀ Nowszy (oficjalny)':'◀ Nowszy',custom_id:`report:${userId}:clan-ranking:${Math.max(0,selected-1)}`,disabled:selected===0},
     {type:2,style:2,label:'Starszy ▶',custom_id:`report:${userId}:clan-ranking:${Math.min(history.length-1,selected+1)}`,disabled:selected===history.length-1},
    ]:[]),{type:2,style:2,label:'Kopiuj ranking',emoji:{name:'📋'},custom_id:`ranking-copy:${userId}:show:${saved.request_id}`}]}]:[],

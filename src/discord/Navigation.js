@@ -32,7 +32,7 @@ export class Navigation {
     { type: 1, components: [
       ['resources', 'Zasoby klanu', '🎒'], ['selected-resources', 'Wybrane zasoby', '🎒'], ['updated', 'Zaktualizowali dziś', '✅'], ['missing', 'Brak aktualizacji', '📋'],
     ].map(([kind, label, name]) => ({ type: 2, style: 2, label, emoji: { name }, custom_id: `report:${userId}:${kind}:0` })) },
-    { type: 1, components: [['war-list', 'Lista wojenna', '⚔️'], ['clan-ranking', 'Ranking klanu', '🏆'], ['donations', 'Wyścig klanu', '🏁']]
+    { type: 1, components: [['war-list', 'Lista wojenna', '⚔️'], ['clan-ranking', 'Ranking klanu', '🏆'], ['ascensions', 'Ranking wzniesień', '⛰️'], ['donations', 'Wyścig klanu', '🏁']]
     .map(([kind, label, name]) => ({ type: 2, style: 2, label, emoji: { name }, custom_id: `report:${userId}:${kind}:0`,
       // The official war list exists only on Sunday: the button is greyed out the rest of the week.
       ...(kind === 'war-list' && !battleWindow(now) && !Navigation.officialWarList ? { disabled: true } : {}) })) }];

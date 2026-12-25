@@ -3,7 +3,7 @@ import { Ascension } from '../domain/Ascension.js';
 import { Navigation } from './Navigation.js';
 import { ParticipationReminders } from './ParticipationReminders.js';
 import { ReportPaginator } from './ReportPaginator.js';
-import { sortPlayers } from './PlayerOrder.js';
+import { compareNames, sortPlayers } from './PlayerOrder.js';
 
 const indent = text => text.split('\n').map(line => `\u00a0\u00a0\u00a0\u00a0\u00a0${line}`).join('\n');
 
@@ -76,6 +76,56 @@ export class ReportService {
     };
   }
 
+  ascensionRankings(snapshot, categories, ranks) {
+    const players = snapshot.players.filter(player => ranks.has(player.user_id))
+      .map(player => ({ player, points: this.resourcePoints(player, snapshot.tech) }));
+    const sections = categories.flatMap(type => {
+      const { label, resources } = Ascension.types[type];
+      const emoji = ReportService.emojis[resources[0]];
+      const title = `${Ascension.emoji} Ranking · ${label}`;
+      const ranking = players.filter(({ player }) => ranks.get(player.user_id).includes(type)).map(({ player, points }) => {
+        if (type !== 'mounts') return { player, score: resources.reduce((sum, resource) => sum + BigInt(points[resource]), 0n) };
+        const [first, second] = this.scoring.player(player, snapshot.tech).map(day => day.categories)
+          .filter(categories => categories.mountSummon !== undefined);
+        const mountTotal = day => day.mountSummon + day.mountMerge;
+        const best = mountTotal(second) > mountTotal(first) ? second : first;
+        return { player, score: BigInt(mountTotal(best)), summon: best.mountSummon, merge: best.mountMerge };
+      }).sort((a, b) => a.score === b.score
+        ? compareNames(a.player.name, b.player.name) || compareNames(a.player.user_id, b.player.user_id)
+        : a.score > b.score ? -1 : 1);
+      const color = 0xc72c3b;
+      if (!ranking.length) return [{ title, color, description: 'Brak graczy z tą rangą i zapisanymi zasobami.' }];
+      const pages = [];
+      const legend = type === 'mounts' ? 'Punkty za przyzwania + punkty za łączenia = razem' : 'Maksymalny potencjał z zapisanych zasobów';
+      let description = `${emoji} ${legend}\n\n`;
+      for (const [index, { player, score, summon, merge }] of ranking.entries()) {
+        const marker = index % 2 ? '🟧' : '🟥';
+        const points = type === 'mounts' ? `${this.number(summon)} + ${this.number(merge)} = ${this.number(score)} pkt`
+          : `${type === 'forge' && score > 0n ? '≈ ' : ''}${this.number(score)} pkt`;
+        const row = `${marker} ${index + 1}. ${this.escape(player.name)} · **${points}**\n`;
+        if (description.length + row.length > 4096) {
+          pages.push({ title: pages.length ? `${title} (ciąg dalszy)` : title, color, description });
+          description = '';
+        }
+        description += row;
+      }
+      pages.push({ title: pages.length ? `${title} (ciąg dalszy)` : title, color, description });
+      return pages;
+    });
+    const messages = [];
+    let remaining = 0;
+    for (const section of sections) {
+      const size = section.title.length + section.description.length;
+      if (size > remaining || messages.at(-1)?.embeds.length === 10) {
+        messages.push({ embeds: [] });
+        remaining = 6000;
+      }
+      messages.at(-1).embeds.push(section);
+      remaining -= size;
+    }
+    return messages;
+  }
+
   static resourceLabels = { skill_tickets: 'Bilety', mount_keys: 'Klucze wierzchowców', hammers: 'Młotki', pets: 'Zwierzaki lub jajka (bez 3 bazowych)', mounts: 'Wierzchowce (bez 1 bazowego)' };
 
   static resourceOptions() {
@@ -144,7 +194,7 @@ export class ReportService {
     const date = `${this.time(cycle.starts[0])} : ${this.time(cycle.end)}`;
     const base = `Cykl: ${date}\nWygenerowano: ${this.time(now)}\n\n${ReportService.note}`;
     const enrollment = ParticipationReminders.enrollmentLabel(snapshot.enrollment, snapshot.players.length);
-    const individualCards = ['resources', 'selected-resources', 'clan-ultra'].includes(kind);
+    const individualCards = ['resources', 'clan-ultra'].includes(kind);
     let template;
     let groups;
     if (kind === 'selected') {
@@ -166,12 +216,29 @@ export class ReportService {
     } else if (kind === 'selected-resources') {
       const options = new Map(ReportService.resourceOptions());
       const keys = snapshot.resourceKeys;
-      template = { title: '🎒 Wybrane zasoby', description: `Cykl: ${date}\nGracze z zapisanymi danymi: **${snapshot.players.length}**.\n„Brak odczytu” oznacza, że gracz nie podał tego zasobu.` };
-      const fields = snapshot.players.map(player => ({ name: this.name(player), value: indent(keys.map(key => {
-        const icon = ReportService.extraLabels[key]?.[0] ?? ReportService.emojis[key] ?? '🐎';
-        return `${icon} ${options.get(key)}: **${player[key] == null ? 'brak odczytu' : this.number(player[key])}**`;
-      }).join('\n')) }));
-      groups = [{ label: 'wybrane zasoby', fields }];
+      const labels = keys.map(key => `${ReportService.extraLabels[key]?.[0] ?? ReportService.emojis[key] ?? '🐎'} ${options.get(key)}`);
+      const header = `${labels.join(' · ')}\n\n`;
+      const descriptions = [];
+      const sortKey = keys[0];
+      const players = [...snapshot.players].sort((a, b) => (b[sortKey] ?? -1) - (a[sortKey] ?? -1));
+      const ordering = keys.length > 1 ? `\nKolejność według **${options.get(sortKey)}**.` : '';
+      let description = `Cykl: ${date}\nGracze z zapisanymi danymi: **${players.length}**.${ordering}\n\n${header}`;
+      for (const [index, player] of players.entries()) {
+        const values = keys.map(key => `**${player[key] == null ? 'brak odczytu' : this.number(player[key])}**`);
+        const marker = index % 2 ? '🟧' : '🟥';
+        const row = `${marker} ${this.name(player)} — ${values.join(' · ')}\n`;
+        if (description.length + row.length > 4096) {
+          descriptions.push(description);
+          description = header;
+        }
+        description += row;
+      }
+      descriptions.push(description);
+      const [first, ...rest] = descriptions.map((description, index) => ({
+        embeds: [{ title: '🎒 Wybrane zasoby', color: 0xc72c3b, description,
+          ...(descriptions.length > 1 ? { footer: { text: `Część ${index + 1}/${descriptions.length}` } } : {}) }],
+      }));
+      return { ...first, components: Navigation.all(userId), additionalMessages: rest };
     } else if (kind === 'updated') {
       const start = this.calendar.boundary(now.toISOString().slice(0, 10));
       const players = snapshot.players.filter(player => Date.parse(player.updated_at) >= start.getTime() && Date.parse(player.updated_at) <= now.getTime());

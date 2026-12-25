@@ -20,6 +20,10 @@ test('HTTP verifies exact raw bodies, signatures, timestamps and application ide
   const banner = await fetch(url.replace('/interactions', '/banner.png'));
   assert.equal(banner.headers.get('content-type'), 'image/png');
   assert.equal(Buffer.from(await banner.arrayBuffer()).subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+  const vacationBanner = await fetch(url.replace('/interactions', '/botyslaw-smith/vacation-panel.png'));
+  assert.equal(vacationBanner.status, 200);
+  assert.equal(vacationBanner.headers.get('content-type'), 'image/png');
+  assert.equal(Buffer.from(await vacationBanner.arrayBuffer()).subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
   for (const path of ['.env', 'src/http/InteractionServer.js', 'data/bot.sqlite', 'backups', 'package.json']) {
     const privateFile = await fetch(url.replace('/interactions', `/${path}`));
     assert.equal(privateFile.status, 404);
@@ -73,6 +77,27 @@ test('deferred reset acknowledges privately before work and sends its completion
   release();
   await finished;
   assert.equal(delivered.content, 'Reset completed');
+});
+
+test('a completed vacation removes the private interaction response', async t => {
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  const hex = publicKey.export({ type: 'spki', format: 'der' }).subarray(-32).toString('hex');
+  const commands = { handle: async () => ({ response: { type: 6 }, complete: async () => ({ dismissOriginal: true }) }) };
+  const server = new InteractionServer(hex, commands, '123');
+  const deleted = new Promise((resolve, reject) => {
+    server.deleteOriginal = async interaction => resolve(interaction.id);
+    server.followUp = async () => reject(new Error('The calendar should be removed instead of edited.'));
+  });
+  await server.listen(0, '127.0.0.1');
+  t.after(() => server.close());
+  const body = JSON.stringify({ type: 5, id: '456', application_id: '123', token: 'test-token' });
+  const timestamp = String(Math.floor(Date.now() / 1000));
+  const signature = sign(null, Buffer.from(timestamp + body), privateKey).toString('hex');
+  const response = await fetch(`http://127.0.0.1:${server.server.address().port}/interactions`, {
+    method: 'POST', headers: { 'x-signature-timestamp': timestamp, 'x-signature-ed25519': signature }, body,
+  });
+  assert.deepEqual(await response.json(), { type: 6 });
+  assert.equal(await deleted, '456');
 });
 
 test('multi-part reports acknowledge first, send every private part once and respect rate limits', async t => {

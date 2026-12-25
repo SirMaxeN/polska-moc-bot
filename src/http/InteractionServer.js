@@ -15,9 +15,13 @@ export class InteractionServer {
       const release = JSON.parse(readFileSync(new URL('../../config/release.json', import.meta.url), 'utf8')).release;
       this.release = /^release-[a-zA-Z0-9]+$/.test(release) ? release : null;
     } catch { this.release = null; }
-    this.banner = readFileSync(new URL('../../assets/bot-banner.png', import.meta.url));
+    this.publicImages = new Map([
+      ['banner.png', readFileSync(new URL('../../assets/bot-banner.png', import.meta.url))],
+      ['vacation-panel.png', readFileSync(new URL('../../assets/vacation-panel.png', import.meta.url))],
+      ['recruiting-panel.png', readFileSync(new URL('../../assets/recruiting-panel.png', import.meta.url))],
+    ]);
     this.server = createServer({ maxHeaderSize: 8192 }, (request, response) => this.receive(request, response));
-    this.server.requestTimeout = 10000;
+    this.server.requestTimeout = mobile?.petClip?.enabled ? 120000 : 10000;
     this.server.headersTimeout = 10000;
     this.server.setTimeout(10000, socket => socket.destroy());
     this.server.maxRequestsPerSocket = 100;
@@ -36,9 +40,11 @@ export class InteractionServer {
     try {
       const path = new URL(request.url, 'http://localhost').pathname;
       if (this.mobile && await this.mobile.receive(request, response, path, this.send.bind(this))) return;
-      if (request.method === 'GET' && ['/banner.png', '/discord/banner.png', '/discord/botyslaw-smith/banner.png'].includes(path)) {
-        response.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': this.banner.length, 'Cache-Control': 'public, max-age=3600', 'X-Content-Type-Options': 'nosniff' });
-        return response.end(this.banner);
+      const imageName = /^\/(?:discord\/(?:botyslaw-smith\/)?)?([^/]+)$/.exec(path)?.[1];
+      const image = request.method === 'GET' && this.publicImages.get(imageName);
+      if (image) {
+        response.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': image.length, 'Cache-Control': 'public, max-age=3600', 'X-Content-Type-Options': 'nosniff' });
+        return response.end(image);
       }
       if (request.method === 'GET' && ['/health', '/discord/health', '/discord/botyslaw-smith/health'].includes(path)) return this.send(response, 200, { status: 'ok', ...(this.release ? { release: this.release } : {}) });
       // Some shared-hosting proxies strip the application URL prefix.
@@ -81,8 +87,9 @@ export class InteractionServer {
       }
       if (result.complete) {
         try {
-          const { additionalMessages = [], ...first } = await result.complete();
-          await this.followUp(interaction, first);
+          const { additionalMessages = [], dismissOriginal, ...first } = await result.complete();
+          if (dismissOriginal) await this.deleteOriginal(interaction);
+          else await this.followUp(interaction, first);
           for (const message of additionalMessages) await this.sendAdditional(interaction, message);
         }
         catch (error) {
@@ -136,6 +143,13 @@ export class InteractionServer {
       method: 'PATCH', ...discordMessageBody(data), signal: AbortSignal.timeout(10000),
     });
     if (!result.ok) throw new Error('Deferred response failed.');
+  }
+
+  async deleteOriginal(interaction) {
+    const result = await fetch(`https://discord.com/api/v10/webhooks/${this.applicationId}/${interaction.token}/messages/@original`, {
+      method: 'DELETE', signal: AbortSignal.timeout(10000),
+    });
+    if (!result.ok && result.status !== 404) throw new Error('Deleting the private interaction response failed.');
   }
 
   listen(port, host = '0.0.0.0') {

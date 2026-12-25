@@ -1,4 +1,6 @@
+import { ClanControl } from '../discord/ClanControl.js';
 import { WarReport } from '../discord/WarReport.js';
+import { UserInputError } from '../domain/UserInputError.js';
 import { WarLists } from './WarLists.js';
 import { ClanRankings } from './ClanRankings.js';
 import { SharedLearning } from './SharedLearning.js';
@@ -6,6 +8,7 @@ import { SharedProfiles } from './SharedProfiles.js';
 import { ScanDiagnostics } from './ScanDiagnostics.js';
 import { Supporters } from './Supporters.js';
 import { DeviceLogs } from './DeviceLogs.js';
+import { PetDiagnosticClip } from './PetDiagnosticClip.js';
 import { ServerExport } from './ServerExport.js';
 import { ClanTech } from '../domain/ClanTech.js';
 import { createHash, randomBytes } from 'node:crypto';
@@ -16,17 +19,23 @@ const fields = ['skill_tickets', 'mount_keys', 'hammers', 'pets', 'mounts', 'ski
 // Sent by app 1.5.1+ when scanned (each optional): green/red vials, gems, shells, coins — shown only, never scored.
 const extras = ['green_vials', 'gems', 'red_vials', 'shells', 'coins'];
 
+/** Seconds a confirmed clan membership is trusted before Discord is asked again. */
+const membershipCacheMs = 10 * 60000;
+
 export class MobileError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 
 /** Device credentials are scoped to one Discord member and guild; only hashes are persisted. */
 export class MobileSync {
-  constructor(database, scoring, { clock = () => Date.now(), announcer = null, isManager = async () => false, diagnosticsDirectory = null,
-    supportersPath = new URL('../../config/supporters.json', import.meta.url) } = {}) {
+  constructor(database, scoring, { clock = () => Date.now(), announcer = null, isManager = async () => false, membership = async () => 'member', diagnosticsDirectory = null,
+    supportersPath = new URL('../../config/supporters.json', import.meta.url), petClipTesterId = null, control = null } = {}) {
     this.database = database;
     this.announcer = announcer;
     this.isManager = isManager;
+    this.membership = membership;
+    this.members = new Map();
+    this.control = control;
     this.scoring = scoring;
     this.clock = clock;
     this.warLists = new WarLists(database,clock);
@@ -36,6 +45,7 @@ export class MobileSync {
     this.diagnostics = new ScanDiagnostics(database,clock,diagnosticsDirectory);
     this.supporters = new Supporters(supportersPath);
     this.deviceLogs = new DeviceLogs(diagnosticsDirectory);
+    this.petClip = new PetDiagnosticClip(diagnosticsDirectory, petClipTesterId);
     this.serverExport = new ServerExport(database, diagnosticsDirectory);
     this.serverExport.safeWrite(); // ranking data present before this version becomes files at startup
     this.limits = new Map();
@@ -110,6 +120,29 @@ export class MobileSync {
     return device;
   }
 
+  /**
+   * The app works only for current clan members (user decision 2026-12-05): a device whose owner left the Discord
+   * server, or no longer has a clan role, is disconnected at its next request. A confirmed membership is cached for ten
+   * minutes; when Discord cannot be reached the request is allowed, so a Discord outage does not lock the clan out.
+   */
+  async checkMember(device) {
+    const now = this.clock();
+    if ((this.members.get(device.hash) ?? 0) > now) return device;
+    let state;
+    try { state = await this.membership(device.guild_id, device.user_id); }
+    catch { return device; }
+    if (state === 'member') {
+      if (this.members.size >= 4096) this.members.clear();
+      this.members.set(device.hash, now + membershipCacheMs);
+      return device;
+    }
+    this.members.delete(device.hash);
+    this.revoke(device.guild_id, device.user_id);
+    throw new MobileError(401, state === 'gone'
+      ? 'Nie ma Cię już na serwerze klanu. Telefon został odłączony.'
+      : 'Aplikacja jest tylko dla członków klanu. Telefon został odłączony.');
+  }
+
   update(authorization, body) {
     const device = this.authenticate(authorization);
     if (!body || Object.keys(body).sort().join(',') !== 'observed_at,request_id,values' ||
@@ -147,7 +180,91 @@ export class MobileSync {
     catch { return []; }
   }
 
+  async receivePetClip(request) {
+    if (!this.petClip.enabled) throw new MobileError(404, 'Nagrania testowe są wyłączone.');
+    if (!this.petClip.allows(this.authenticate(request.headers.authorization))) {
+      throw new MobileError(403, 'Wysyłka nagrania jest dostępna tylko dla testera.');
+    }
+    if (request.method === 'GET') return { status: 'available' };
+    if (request.method !== 'POST') throw new MobileError(405, 'Method not allowed');
+    if (request.headers['content-type'] !== 'application/octet-stream') throw new MobileError(415, 'Binary clip required');
+    const session = request.headers['x-botyslaw-session'];
+    const build = request.headers['x-botyslaw-build'];
+    const width = Number(request.headers['x-botyslaw-width']);
+    const height = Number(request.headers['x-botyslaw-height']);
+    const pitch = Number(request.headers['x-botyslaw-pitch']);
+    const size = Number(request.headers['content-length']);
+    if (!Number.isSafeInteger(size) || size <= 0) throw new MobileError(400, 'Invalid clip length');
+    if (size > PetDiagnosticClip.MAX_BYTES) throw new MobileError(413, 'Clip is too large');
+    const frameSize = 8 + width * height;
+    if (typeof session !== 'string' || !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(session) ||
+        typeof build !== 'string' || !/^\d{1,10}$/.test(build) ||
+        !Number.isInteger(width) || width < 1 || width > 360 ||
+        !Number.isInteger(height) || height < 1 || height > 640 ||
+        !Number.isFinite(pitch) || pitch < 1 || pitch > 640 || size % frameSize !== 0) {
+      throw new MobileError(400, 'Invalid clip metadata');
+    }
+    if (this.petClip.busy) throw new MobileError(409, 'Trwa wysyłka innego nagrania.');
+    await this.petClip.save(request, { version: 1, session, build, width, height, pitch, frames: size / frameSize }, size);
+    return { status: 'saved' };
+  }
+
+  /** Clan checks: management only, with the role read live from Discord. */
+  async receiveControl(request, action) {
+    if (request.method !== 'POST') throw new MobileError(405, 'Method not allowed');
+    const device = await this.checkMember(this.authenticate(request.headers.authorization));
+    if (!await this.isManager(device.guild_id, device.user_id).catch(() => false)) throw new MobileError(403, 'Kontrolę może robić tylko zarząd klanu.');
+    if (!this.control) throw new MobileError(503, 'Bot nie może teraz przyjąć kontroli.');
+    const header = name => request.headers[`x-botyslaw-${name}`];
+    const session = header('session');
+    if (action !== 'channel' && !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(session ?? '')) throw new MobileError(400, 'Nieprawidłowa kontrola.');
+    const chunks = [];
+    let length = 0;
+    for await (const chunk of request) {
+      length += chunk.length;
+      if (length > (action === 'upload' ? ClanControl.maxImage : 4096)) throw new MobileError(413, 'Request too large');
+      chunks.push(chunk);
+    }
+    try {
+      if (action === 'channel') return await this.control.describe(device.guild_id);
+      if (action === 'status') return this.control.status(device, session);
+      if (action === 'sort') return this.control.start(device, session);
+      const player = header('player');
+      if (!/^\d{1,3}$/.test(player ?? '')) throw new MobileError(400, 'Nieprawidłowy numer gracza.');
+      const revision = header('revision') ?? '0';
+      if (!/^\d{1,3}$/.test(revision)) throw new MobileError(400, 'Nieprawidłowy numer poprawki.');
+      return await this.control.upload(device, session, player, Buffer.concat(chunks), Number(revision));
+    } catch (error) {
+      if (error instanceof UserInputError) throw new MobileError(409, error.message);
+      throw error;
+    }
+  }
+
   async receive(request, response, path, send) {
+    const control = /^(?:\/discord\/botyslaw-smith)?\/mobile\/control-(channel|upload|sort|status)$/.exec(path);
+    if (control) {
+      try {
+        this.rateLimit(request.socket.remoteAddress, `control-${control[1]}`);
+        send(response, 200, await this.receiveControl(request, control[1]));
+      } catch (error) {
+        if (!(error instanceof MobileError)) console.error('Clan check request failed:', error.message);
+        send(response, error instanceof MobileError ? error.status : 502, {
+          error: error instanceof MobileError ? error.message : 'Discord nie przyjął danych. Spróbuj ponownie.',
+        });
+      }
+      return true;
+    }
+    if (/^(?:\/discord\/botyslaw-smith)?\/mobile\/pets-clip$/.test(path)) {
+      try {
+        this.rateLimit(request.socket.remoteAddress, 'pets-clip');
+        send(response, 200, await this.receivePetClip(request));
+      } catch (error) {
+        send(response, error instanceof MobileError ? error.status : 500, {
+          error: error instanceof MobileError ? error.message : 'Nie udało się zapisać nagrania.',
+        });
+      }
+      return true;
+    }
     if (/^(?:\/discord\/botyslaw-smith)?\/mobile\/supporters$/.test(path)) {
       // Public, no account needed: the names are shown to everyone on the app's start screen.
       try {
@@ -159,13 +276,13 @@ export class MobileSync {
       }
       return true;
     }
-    const match = path.match(/^(?:\/discord\/botyslaw-smith)?\/mobile\/(pair|resources|war-status|war-list|war-test|war-brawl|clan-ranking|tech|clan-tech|learning|profiles|diagnostics|logs)$/);
+    const match = path.match(/^(?:\/discord\/botyslaw-smith)?\/mobile\/(pair|session|resources|war-status|war-list|war-test|war-brawl|clan-ranking|tech|clan-tech|learning|profiles|diagnostics|logs)$/);
     if (!match) return false;
     try {
       if (request.method !== 'POST') throw new MobileError(405, 'Method not allowed');
       this.rateLimit(request.socket.remoteAddress, match[1]);
       if (!/^application\/json(?:\s*;|$)/i.test(request.headers['content-type'] ?? '')) throw new MobileError(415, 'JSON required');
-      if (match[1] !== 'pair') this.authenticate(request.headers.authorization);
+      if (match[1] !== 'pair') await this.checkMember(this.authenticate(request.headers.authorization));
       const chunks = []; let length = 0;
       for await (const chunk of request) {
         length += chunk.length;
@@ -178,10 +295,10 @@ export class MobileSync {
       if (!body || typeof body !== 'object' || Array.isArray(body)) throw new MobileError(400, 'Invalid JSON object');
       let result;
       if(match[1].startsWith('war-')) {const paired=this.authenticate(request.headers.authorization);
-        // Management status is read from Discord only when it matters (status and a confirmed overwrite).
-        // A first upload without overwrite must also learn the role, otherwise management gets "blocked" instead of the update prompt.
-        const needsRole=match[1]==='war-status'||match[1]==='war-list';
-        const device={...paired,manager:needsRole?await this.isManager(paired.guild_id,paired.user_id).catch(()=>false):false};
+        // War lists (official and preview) are management only (user decision 2026-12-05); the clan brawl simulation stays open. The role is read live from Discord on every war request,
+        // so a rank change applies at the next app start; war-status tells the app whether to show the war list button.
+        const device={...paired,manager:await this.isManager(paired.guild_id,paired.user_id).catch(()=>false)};
+        if((match[1]==='war-list'||match[1]==='war-test')&&!device.manager)throw new MobileError(403,'Listę wojenną może robić tylko zarząd klanu.');
         try {result=match[1]==='war-status'?{...this.warLists.status(device),...this.clanRankings.status(device.guild_id)}:this.warLists.save(device,body,match[1]==='war-test'||(match[1]==='war-brawl'&&body.test_mode===true),match[1]==='war-brawl');}catch(e){throw new MobileError(409,e.message);}
         // Only the first locked Sunday list (enemy tech scanned) is announced; previews and retries are silent.
         if(match[1]==='war-list'&&result.created){const {created,...reply}=result;result=reply;void this.announcer?.send(device.guild_id,result.war_day,null,this.listMessages(device.guild_id));}
@@ -200,6 +317,8 @@ export class MobileSync {
         result={status:'saved',nodes};
       }
       else if(match[1]==='clan-ranking') {const device=this.authenticate(request.headers.authorization);try {result=this.clanRankings.save(device,body);}catch(e){throw new MobileError(409,e.message);}this.serverExport.safeWrite();}
+      // The app asks at start whether its connection is still valid (membership was checked above).
+      else if(match[1]==='session') {const device=this.authenticate(request.headers.authorization);result={status:'ok',name:device.name};}
       else result = match[1] === 'pair' ? this.pair(body) : this.update(request.headers.authorization, body);
       send(response, 200, result);
     } catch (error) {

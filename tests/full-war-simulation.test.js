@@ -94,7 +94,7 @@ test('full 50x50 report gives everyone a distinct rival in one short message wit
  assert.match(text,/\*\*Nasz49\*\* → \*\*Rywal\d+\*\* \(\d+%\)/);
 });
 test('authenticated large full-profile upload survives HTTP, remains repeatable TEST and does not lock real Sunday',async t=>{
- const db=new Database(':memory:',new WarCalendar());t.after(()=>db.close());const mobile=new MobileSync(db,new ScoringService(),{clock:()=>now});
+ const db=new Database(':memory:',new WarCalendar());t.after(()=>db.close());const mobile=new MobileSync(db,new ScoringService(),{clock:()=>now,isManager:async()=>true});
  const token=mobile.pair({code:mobile.code('g','u','Player')}).token;
  const server=createServer((req,res)=>mobile.receive(req,res,req.url,(res,status,body)=>{res.writeHead(status,{'Content-Type':'application/json'});res.end(JSON.stringify(body));}));
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));t.after(()=>new Promise(resolve=>server.close(resolve)));

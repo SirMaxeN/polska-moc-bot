@@ -8,10 +8,57 @@ import { ReportService } from '../src/discord/ReportService.js';
 import { ServerSetup } from '../src/discord/ServerSetup.js';
 import { ParticipationReminders } from '../src/discord/ParticipationReminders.js';
 import { Database } from '../src/storage/Database.js';
+import { CommandService } from '../src/discord/CommandService.js';
+import { WeeklyReminders } from '../src/discord/WeeklyReminders.js';
 
 const tech = Object.fromEntries(Technology.entries.map(([key, , value]) => [key, value]));
 const player = (id, ascension = []) => ({ user_id: id, name: `Gracz${id}`, skill_tickets: 400, mount_keys: 100, mounts: 2, hammers: 1000, pets: 4, updated_at: '2026-11-03T10:00:00Z', ascension });
 const all = payload => [payload, ...(payload.additionalMessages ?? [])].map(message => JSON.stringify(message.embeds)).join('\n');
+
+test('the start menu button and slash command open the same ascension report', async t => {
+  const db = new Database(':memory:', new WarCalendar());
+  t.after(() => db.close());
+  const scoring = new ScoringService();
+  const commands = new CommandService(db, new ReportService(db.calendar, scoring), scoring);
+  const context = { guild_id: '100', member: { user: { id: '20' } } };
+  const menu = await commands.handle({ ...context, type: 2, data: { name: 'start' } });
+  const button = menu.data.components.flatMap(row => row.components).find(item => item.label === 'Ranking wzniesień');
+  assert.ok(button);
+  const slash = await commands.handle({ ...context, type: 2, data: { name: 'report', options: [{ name: 'ascensions' }] } });
+  assert.deepEqual(await commands.handle({ ...context, type: 3, data: { custom_id: button.custom_id } }), slash);
+  const selector = slash.data.components[0].components[0];
+  assert.equal(selector.max_values, 4);
+  t.mock.method(WeeklyReminders, 'tokenFromEnvironment', () => 'test');
+  t.mock.method(ParticipationReminders.prototype, 'ascensions', async () => new Map());
+  const report = await commands.handle({ ...context, type: 3, data: { custom_id: selector.custom_id, values: ['skills', 'pets'] } });
+  assert.equal(report.response.data.flags, 64);
+  const completed = await report.complete();
+  assert.match(completed.embeds[0].title, /Zwierzaki/);
+  assert.match(completed.embeds[1].title, /Umiejętności/);
+  assert.equal(completed.additionalMessages.length, 0);
+});
+
+test('one message groups category rankings with alternating player markers', () => {
+  const reports = new ReportService(new WarCalendar(), new ScoringService());
+  const players = [
+    { ...player('1', ['pets']), skill_tickets: 1000, pets: 0 },
+    { ...player('2'), skill_tickets: 0, pets: 10 },
+    { ...player('3'), skill_tickets: 0, pets: 0 },
+  ];
+  const ranks = new Map([['1', ['skills']], ['2', ['skills', 'pets']]]);
+  const messages = reports.ascensionRankings({ players, tech }, ['skills', 'pets'], ranks);
+  assert.equal(messages.length, 1);
+  const [skills, pets] = messages[0].embeds;
+  assert.match(skills.description, /<:skillticket:/);
+  assert.match(skills.description, /🟥 1\. Gracz1.*\n🟧 2\. Gracz2/);
+  assert.match(pets.description, /<:egg:.*\n\n🟥 1\. Gracz2/);
+  assert.ok(skills.description.includes(`**${reports.number(reports.resourcePoints(players[0], tech).skill_tickets)} pkt**`));
+  const large = Array.from({ length: 150 }, (_, index) => ({ ...player(String(index)), name: 'X'.repeat(32) + index }));
+  const largeRanks = new Map(large.map(entry => [entry.user_id, ['skills', 'pets']]));
+  const pages = reports.ascensionRankings({ players: large, tech }, ['skills', 'pets'], largeRanks);
+  assert.ok(pages.every(page => page.embeds.reduce((sum, embed) => sum + embed.title.length + embed.description.length, 0) <= 6000));
+  assert.equal(pages.flatMap(page => page.embeds).flatMap(embed => embed.description.match(/[🟥🟧] \d+\./gu) ?? []).length, 300);
+});
 
 test('role names map to the four game ascensions; configured roles win over names', () => {
   assert.equal(Ascension.fromRoleName('Wzniesienie: Kuźnia'), 'forge');
@@ -28,6 +75,16 @@ test('role names map to the four game ascensions; configured roles win over name
   const configured = Ascension.members(roles, members, { forge: ['100000000000000003'] });
   assert.deepEqual(configured.get('1'), ['pets']);
   assert.deepEqual(configured.get('2'), ['forge']);
+});
+
+test('mount ranking shows summon and merge points in the same best scoring day', () => {
+  const scoring = new ScoringService();
+  const reports = new ReportService(new WarCalendar(), scoring);
+  const member = player('1', ['mounts']);
+  const [message] = reports.ascensionRankings({ players: [member], tech }, ['mounts'], new Map([['1', ['mounts']]]));
+  const best = scoring.player(member, tech).sort((a, b) => b.ascension - a.ascension)[0];
+  assert.ok(message.embeds[0].description.includes(
+    `${reports.number(best.categories.mountSummon)} + ${reports.number(best.categories.mountMerge)} = ${reports.number(best.ascension)} pkt`));
 });
 
 test('ascension points are split from the available total for the player and the clan', () => {

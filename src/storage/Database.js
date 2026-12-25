@@ -1,19 +1,30 @@
 import { DatabaseSync, backup } from 'node:sqlite';
-import { mkdirSync, chmodSync } from 'node:fs';
+import { mkdirSync, chmodSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { Technology } from '../domain/Technology.js';
 import { ClanTech } from '../domain/ClanTech.js';
 import { UserInputError } from '../domain/UserInputError.js';
+import { Vacations } from './Vacations.js';
+import { ActivityHistory } from './ActivityHistory.js';
+import { RecordScreenshotStore } from './RecordScreenshotStore.js';
 
 export class Database {
   constructor(path, calendar, backupDirectory = './backups') {
     this.calendar = calendar;
+    this.forgeSettingsDirectory = path === ':memory:' ? null : dirname(resolve(path));
+    this.memoryForgeChannels = new Map();
+    this.memoryForgeChampions = new Map();
     this.backupDirectory = resolve(backupDirectory);
     if (path !== ':memory:') mkdirSync(dirname(resolve(path)), { recursive: true, mode: 0o700 });
     this.db = new DatabaseSync(path);
+    // Set first: the web process and minute maintenance open the same file, and every statement below may wait.
+    this.db.exec('PRAGMA busy_timeout=5000');
+    this.activityHistory = new ActivityHistory(this.db);
+    this.vacations = new Vacations(this.db);
+    this.recordScreenshots = new RecordScreenshotStore(this.db);
     if (path !== ':memory:' && process.platform !== 'win32') chmodSync(path, 0o600);
-    this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;
+    this.db.exec(`PRAGMA journal_mode=WAL;
       CREATE TABLE IF NOT EXISTS guilds (id TEXT PRIMARY KEY, cycle TEXT NOT NULL, season INTEGER NOT NULL DEFAULT 1);
       CREATE TABLE IF NOT EXISTS players (guild_id TEXT NOT NULL, user_id TEXT NOT NULL, name TEXT NOT NULL,
         skill_cost_x5 INTEGER, mount_cost INTEGER, PRIMARY KEY(guild_id,user_id));
@@ -175,6 +186,57 @@ export class Database {
       const remove = this.db.prepare('DELETE FROM resources WHERE guild_id=? AND user_id=?');
       return userIds.reduce((count, userId) => count + Number(remove.run(guildId, userId).changes), 0);
     });
+  }
+
+  forgeSettingsPath(kind, guildId) {
+    if (!/^\d{17,20}$/.test(guildId)) throw new UserInputError('Nieprawidłowy serwer Discord.');
+    return resolve(this.forgeSettingsDirectory, `forge-${kind}-${guildId}.json`);
+  }
+
+  readForgeSetting(kind, guildId) {
+    if (!/^\d{17,20}$/.test(guildId)) return null;
+    try {
+      return JSON.parse(readFileSync(this.forgeSettingsPath(kind, guildId), 'utf8'));
+    } catch (error) {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    }
+  }
+
+  writeForgeSetting(kind, guildId, data) {
+    const path = this.forgeSettingsPath(kind, guildId);
+    const temporary = `${path}.${randomUUID()}.tmp`;
+    try {
+      writeFileSync(temporary, JSON.stringify({ guildId, ...data }), { flag: 'wx', mode: 0o600 });
+      renameSync(temporary, path);
+    } finally {
+      rmSync(temporary, { force: true });
+    }
+  }
+
+  forgeChannel(guildId) {
+    const record = this.forgeSettingsDirectory ? this.readForgeSetting('channel', guildId) : this.memoryForgeChannels.get(guildId);
+    return record?.channelId ?? null;
+  }
+
+  setForgeChannel(guildId, channelId) {
+    if (channelId !== null && !/^\d{17,20}$/.test(channelId)) throw new UserInputError('Nieprawidłowy kanał Discord.');
+    const data = { channelId };
+    if (this.forgeSettingsDirectory) this.writeForgeSetting('channel', guildId, data);
+    else this.memoryForgeChannels.set(guildId, data);
+  }
+
+  forgeChampion(guildId) {
+    return this.forgeSettingsDirectory ? this.readForgeSetting('champion', guildId) : this.memoryForgeChampions.get(guildId);
+  }
+
+  setForgeChampion(guildId, update, now) {
+    if (!update.automatic && update.userId !== null && !/^\d{17,20}$/.test(update.userId)) {
+      throw new UserInputError('Nieprawidłowy użytkownik Discord.');
+    }
+    const data = { ...update, updatedAt: Number(now) };
+    if (this.forgeSettingsDirectory) this.writeForgeSetting('champion', guildId, data);
+    else this.memoryForgeChampions.set(guildId, data);
   }
 
   reminderChannel(guildId) {

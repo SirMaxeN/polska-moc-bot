@@ -41,6 +41,8 @@ export class ServerSetup {
 
   static panel(userId, guildId, database, orders, now = new Date()) {
     const channel = database.reminderChannel(guildId);
+    const forgeChannel = database.forgeChannel(guildId);
+    const controlChannel = database.recordScreenshots.control.channel(guildId);
     const roles = database.pingRoles(guildId);
     const next = database.calendar.cycle(now).end;
     const minutes = Math.max(1, Math.ceil((next - now) / 60000));
@@ -61,6 +63,9 @@ export class ServerSetup {
       + `**Następne przypomnienie:** ${channel ? `${format(next)} · za ${remaining}` : 'wyłączone: wybierz kanał'}\n`
       + `**Ostatnia udana wysyłka:** ${last ? format(last) : 'jeszcze nie wysłano'}\n`
       + '-# Czas polski. Odliczanie jest aktualne na moment otwarcia panelu.\n\n'
+      + `**⚒️ Kanał Kuźni:** ${forgeChannel ? `<#${forgeChannel}>` : 'wyłączony'}
+`
+      + `**📱 Kanał kontroli:** ${controlChannel ? `<#${controlChannel}>` : 'nie wybrano'}\n`
       + `**🛡️ Dostęp do /ping:** ${roles.length ? roles.map(id => `<@&${id}>`).join(', ') : 'brak uprawnionych ról'}\n`
       + `**📣 Odbiorca pingów:** ${orders.targetLabel(guildId)}\n`
       + '**🏁 Wyścig klanu:** 2 🧪 = 1 pkt · 1 💎 = 1 pkt · premia z /tech show.',
@@ -72,7 +77,59 @@ export class ServerSetup {
       { type: 2, style: 2, label: 'Brakujące aktualizacje', emoji: { name: '📋' }, custom_id: `setup:${userId}:missing` },
       { type: 2, style: 2, label: 'Podgląd wszystkich przypomnień', emoji: { name: '🧪' }, custom_id: `setup:${userId}:preview` },
       { type: 2, style: 2, label: 'Wyścig klanu', emoji: { name: '🏁' }, custom_id: `setup:${userId}:donations` },
+    ] }, { type: 1, components: [
+      { type: 2, style: 2, label: 'Kanał Kuźni', emoji: { name: '⚒️' }, custom_id: `setup:${userId}:forge-channel` },
+      { type: 2, style: 2, label: 'Mistrz Kuźni', emoji: { name: '👑' }, custom_id: `setup:${userId}:forge-champion` },
+      { type: 2, style: 2, label: 'Rola urlopowa', emoji: { name: '🏖️' }, custom_id: `setup:${userId}:vacation-role` },
+      { type: 2, style: 2, label: 'Kanał kontroli', emoji: { name: '📱' }, custom_id: `setup:${userId}:control-channel` },
     ] }] };
+  }
+
+  static forgeChampionPanel(userId, guildId, database, now, notice = '') {
+    const record = database.forgeChampion(guildId);
+    const matcher = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Warsaw', year: 'numeric', month: '2-digit', day: '2-digit' });
+    const monday = (instant) => {
+      const day = new Date(matcher.format(instant) + 'T00:00:00Z');
+      day.setUTCDate(day.getUTCDate() - (day.getUTCDay() + 6) % 7);
+      return day.getTime();
+    };
+    const manual = record && !record.automatic && monday(record.updatedAt) === monday(now);
+    const title = manual ? (record.userId ? `ręcznie wybrany <@${record.userId}>` : 'bez mistrza') : 'z rankingu';
+    return { content: `${notice ? `${notice}\n\n` : ''}**👑 Mistrz Kuźni**\nAktualnie: ${title}.\n`
+      + 'Ręczne zmiany obowiązują do poniedziałku o północy czasu polskiego. „Usuń mistrza” zostawia tytuł wolny, a „Z rankingu” natychmiast przywraca automatyczny wybór.',
+      embeds: [], components: [
+        { type: 1, components: [{ type: 5, custom_id: `setup:${userId}:save-forge-champion`,
+          placeholder: 'Wybierz mistrza', min_values: 1, max_values: 1 }] },
+        { type: 1, components: [
+          { type: 2, style: 2, label: 'Usuń mistrza', custom_id: `setup:${userId}:clear-forge-champion` },
+          { type: 2, style: 2, label: 'Z rankingu', custom_id: `setup:${userId}:auto-forge-champion` },
+        ] }, this.back(userId)] };
+  }
+
+  static forgeChannelPanel(userId, guildId, database, notice = '') {
+    const channel = database.forgeChannel(guildId);
+    return { content: `${notice ? `${notice}
+
+` : ''}**⚒️ Kanał Kuźni Botysława**
+`
+      + `Aktualnie: ${channel ? `<#${channel}>` : 'wyłączony'}. Tu pojawią się rankingi, wyniki tygodnia i udostępniane postacie.
+`
+      + 'Bot potrzebuje uprawnień do wyświetlania kanału, wysyłania wiadomości i załączania plików. Wyczyszczenie wyboru wyłącza publikowanie.',
+      embeds: [], components: [{ type: 1, components: [{ type: 8, custom_id: `setup:${userId}:save-forge-channel`,
+        channel_types: [0, 5], min_values: 0, max_values: 1, placeholder: 'Wybierz kanał Kuźni',
+        ...(channel ? { default_values: [{ id: channel, type: 'channel' }] } : {}),
+      }] }, this.back(userId)] };
+  }
+
+  static controlChannelPanel(userId, guildId, database, notice = '') {
+    const channel = database.recordScreenshots.control.channel(guildId);
+    return { content: `${notice ? `${notice}\n\n` : ''}**📱 Kanał kontroli**\nAktualnie: ${channel ? `<#${channel}>` : 'nie wybrano'}.\n`
+      + 'Tu aplikacja Botysław Skaner wyśle screeny graczy z „Kontroli”, a bot posortuje je do kartotek. Wybierz kanał z panelem kartotek. '
+      + 'Kontrolę mogą robić tylko role zarządu i administratorzy. Wyczyszczenie wyboru wyłącza wysyłkę.',
+    embeds: [], components: [{ type: 1, components: [{ type: 8, custom_id: `setup:${userId}:save-control-channel`,
+      channel_types: [0, 5], min_values: 0, max_values: 1, placeholder: 'Wybierz kanał kontroli',
+      ...(channel ? { default_values: [{ id: channel, type: 'channel' }] } : {}),
+    }] }, this.back(userId)] };
   }
 
   static channelPanel(userId, guildId, database, notice = '') {

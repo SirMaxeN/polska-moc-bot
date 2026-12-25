@@ -17,6 +17,14 @@ Use update-bot.cmd or npm run deploy. The updater runs tests, stages only runtim
 
 The upload finishes with restart.txt and a short-lived bot-scoped reload request. Minute maintenance rechecks LiteSpeed worker identity before gracefully restarting workers belonging to this exact app directory. Never use account-wide pkill: other bots may share the hosting account.
 
+The optional iOS pet clip endpoint can be enabled by placing
+`ios-pet-clip-tester.id` beside the private diagnostics directory and setting
+its permissions to 0600. The file contains only the permitted tester's Discord
+user ID. The bot reads it on startup. An `IOS_PET_CLIP_TESTER_ID` environment
+setting takes precedence. Leave both unset to keep uploads disabled.
+
+Screenshot sorting runs OCR in a worker thread that starts on demand and stops after 15 idle seconds. The whole process peaked at about 250 MB in local tests on 2026-12-22; The OCR core and English data are deployed under `assets/ocr`.
+
 A deployment succeeds only when HTTPS health reports the exact new worker-loaded release ID. HTTP 200 alone does not prove new code is running. It stops on a stale worker or failed transfer. Confirm unsigned interactions return 401 and private paths return 404. Verify resource/cost persistence and reminder scheduling after path migrations.
 
 Deployment receipts and previous-code backups are local, ignored files under deployment/. Production-specific history and diagnostic details remain in ignored local-artifacts/operations/DEPLOYMENT-history.md; setup screenshots and rendered tutorial media are also ignored. Do not publish those local artifacts with the repository.
