@@ -161,6 +161,11 @@ test('every reply with navigation stays within five component rows', async t => 
   const { Navigation } = await import('../src/discord/Navigation.js');
   const { ReportDays } = await import('../src/discord/ReportDays.js');
   assert.ok(Navigation.start('11').components.length <= 5);
+  const labels = links => Navigation.start('11', links).components.map(row => row.components.map(button => button.label));
+  assert.deepEqual(labels([]), [['Formularz', 'Raporty'], ['Edytuj koszty', 'Dodatkowe informacje', 'Pokaż tech', 'Połącz telefon', 'Pomoc']]);
+  const links = [{ name: 'raporty' }, { name: 'dane' }, { name: 'zarzad' }];
+  assert.deepEqual(labels(links), [['Formularz', 'Raporty'], ['Połącz telefon', 'Pomoc']]);
+  assert.deepEqual(Navigation.start('11', links).components[0].components.map(button => button.custom_id), ['activity:dane', 'activity:raporty']);
   assert.ok(Navigation.all('11').length <= 5);
   const days = await commands.handle(member('report:11:clan-details:0', 3), now);
   assert.ok(days.data.components.length <= 5, `${days.data.components.length}`);

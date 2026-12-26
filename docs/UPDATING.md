@@ -28,6 +28,8 @@ node scripts/deploy.js --session="another saved site"
 node scripts/deploy.js --winscp="C:/Program Files/WinSCP/WinSCP.com"
 ```
 
+Standard deployments ask the server which release it runs and send only files whose hashes differ from that verified release. Without a verified release, or after an interrupted upload, everything is sent. `--full` forces a complete upload, for example after files were edited by hand on the server.
+
 `--prepare-only` runs tests and prepares local files without connecting. `--preview` additionally connects and previews runtime changes without remote writes. Automatic supporters sync runs only during a real deployment using the default production site. `--skip-register` deploys code without changing Discord command definitions. The CMD launcher accepts the same arguments.
 
 Uploads overwrite files in place and are not an atomic release switch. A failed transfer may leave a partial code update; the restart marker and command registration are not attempted after a transfer failure. The prior server code is retained locally for recovery. A failed health check does not automatically restore code or databases. Database migrations may be forward-only, so review recovery before rolling back a release containing schema changes. Remove obsolete server code only after a separate scoped review; the updater never mirrors/deletes the whole application root.

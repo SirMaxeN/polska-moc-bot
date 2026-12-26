@@ -14,6 +14,14 @@ export class ActivityHistory {
     return { cutoff: saved.cutoff, totals: new Map(JSON.parse(saved.totals)) };
   }
 
+  /** Messages per person over every counted channel, as of the last /activity report. */
+  totals(guildId) {
+    const rows = this.db.prepare('SELECT cutoff, totals FROM activity_history WHERE guild_id = ?').all(guildId);
+    const totals = new Map();
+    for (const row of rows) for (const [userId, count] of JSON.parse(row.totals)) totals.set(userId, (totals.get(userId) ?? 0) + count);
+    return rows.length ? { cutoff: rows.reduce((last, row) => BigInt(row.cutoff) > last ? BigInt(row.cutoff) : last, 0n), totals } : null;
+  }
+
   save(guildId, channelId, cutoff, totals, previous) {
     const serialized = JSON.stringify([...totals]);
     if (previous === null) {

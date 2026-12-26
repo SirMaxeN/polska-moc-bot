@@ -1,8 +1,23 @@
 import { Navigation } from './Navigation.js';
 
 export class PlayerHelp {
-  static panel(userId) {
-    return { embeds: [{ title: '❓ Jak korzystać z bota?', description:
+  /** What each switched-on Activity is for. Management learns about its own screen only. */
+  static screens(links, manager) {
+    const on = name => links.some(link => link.name === name);
+    return [
+      '**🏠 Wpisz /start** i kliknij przycisk. Ekran otworzy się w Discordzie, na komputerze i na telefonie.',
+      on('dane') && '**✏️ Formularz: Twoje dane**\nWszystko w jednym miejscu: bilety, klucze, młotki, zwierzaki, jajka, skorupki, fiolki, diamenty, monety i koszty przywołań. Wpisz liczby i zapisz. Zrób to zawsze, gdy coś wydasz albo zdobędziesz.',
+      on('raporty') && '**📊 Raporty: cały klan w tabelach i na wykresach**\nSą tu zasoby, punkty na każdy dzień wojny, aktualizacje, wzniesienia, wyścig, ranking i lista wojenna. Kliknij nagłówek kolumny, aby posortować, albo wpisz nick w wyszukiwarkę. **Technologia klanu** jest w zakładce Dodatkowe informacje. Tu się tylko czyta.',
+      on('raporty') && manager && '**⚔️ Raporty dla zarządu**\nW zakładce Wojna układasz walki i publikujesz niedzielną listę: po skanie czeka ona jako szkic i **nie opublikuje się sama**. Masz też zakładkę Podejrzani i wysyłanie list na wybrany kanał.',
+      on('zarzad') && manager && '**👑 Zarząd (przycisk na kanale zarządu)**\nRozkazy, brakujące aktualizacje, technologia i usuwanie graczy. Ustawienia bota zmienia tylko administrator serwera.',
+      '**❓ Nie wiesz, co widzisz?** Każdy ekran ma własny przycisk pomocy z przykładami.',
+    ].filter(Boolean).join('\n\n');
+  }
+
+  static panel(userId, links = [], manager = false) {
+    const screens = links.length ? [{ title: '❓ Jak korzystać z bota?', description: PlayerHelp.screens(links, manager) }] : [];
+    const main = links.some(link => link.name === 'dane') ? [Navigation.start(userId, links).components[0]] : Navigation.update(userId);
+    return { embeds: [...screens, { title: screens.length ? '⌨️ Komendy' : '❓ Jak korzystać z bota?', description:
       '**🏠 Zacznij od /start**\nTo główna komenda: otwiera prywatne menu z przyciskami do wpisania danych, kosztów i wszystkich raportów.\n\n'
       + '**✏️ /update: wpisz zasoby**\nKomenda od razu otwiera formularz. Podaj bilety umiejętności, klucze wierzchowców, młotki, zwierzaki lub jajka do połączenia oraz już posiadane wierzchowce czekające na połączenie **bez 1 bazowego**. W polu **Zwierzaki lub jajka** wpisz łączną liczbę zwierzaków **bez 3 bazowych** i jajek do połączenia. Ich łączenie daje tyle samo punktów; nie licz tej samej sztuki dwa razy. Łączenie wierzchowców obejmuje posiadane sztuki oraz te, które możesz przyzwać za klucze.\n'
       + 'Format zasobów: **9550 = 9,55 = 9.55 = 9,55k = 9.55k**. Przecinek lub kropka oznacza tysiące. Puste pole zachowuje poprzednią wartość lub 0; wpisanie **0** zeruje zasób. Formularz przypomina zapisane wartości. Po wydaniu zasobów aktualizuj ich stan.\n\n'
@@ -15,6 +30,6 @@ export class PlayerHelp {
       + 'Szczegóły klanu i Ultra szczegóły najpierw pozwalają wybrać dzień (domyślnie bieżący), kilka dni albo wszystkie. Raporty obejmują wszystkich wpisanych w tym tygodniu, niezależnie od dnia aktualizacji.\n'
       + 'Raporty widzisz tylko Ty. 🔴 Przekreślone dni już minęły, 🟢 to bieżący dzień z czasem do końca, ⚪ pozostałe dni. Wojna trwa od wtorku do poniedziałku **00:00 UTC: 01:00 zimą / 02:00 latem w Polsce**. Poniedziałek po resecie jest dniem przerwy.\n'
       + 'Każdy dzień pokazuje niezależny potencjał z tych samych zasobów: **nie sumujemy wyników dni**. Raporty wskazują pominięte akcje. Reset tygodniowy w poniedziałek przy zmianie dnia gry czyści zasoby; koszty pozostają.',
-    }], components: [...Navigation.update(userId), { type: 1, components: [{ type: 2, style: 2, label: 'Start', emoji: { name: '🏠' }, custom_id: `menu:${userId}:start` }] }] };
+    }], components: [...main, { type: 1, components: [{ type: 2, style: 2, label: 'Start', emoji: { name: '🏠' }, custom_id: `menu:${userId}:start` }] }] };
   }
 }

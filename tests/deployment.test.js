@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { Deployment } from '../scripts/Deployment.js';
@@ -42,12 +42,13 @@ test('production deploy merges supporters before transfer and stops on a merge e
   const winScp = 'C:/Tools/WinSCP.com';
   const stages = [];
   const deployment = new Deployment(process.cwd(), { winScp });
+  deployment.findBaseline = async () => null;
   deployment.runNode = args => stages.push(args);
   deployment.prepare = () => stages.push('prepare');
   deployment.transfer = () => { stages.push('transfer'); throw new Error('Stop after transfer starts'); };
   await assert.rejects(deployment.run(), /Stop after transfer starts/);
   assert.deepEqual(stages, [
-    ['--test'], 'prepare', ['scripts/push-supporters.js', '--apply', `--winscp=${winScp}`], 'transfer',
+    ['scripts/build-activities.js'], ['--test'], 'prepare', ['scripts/push-supporters.js', '--apply', `--winscp=${winScp}`], 'transfer',
   ]);
 
   stages.length = 0;
@@ -56,7 +57,7 @@ test('production deploy merges supporters before transfer and stops on a merge e
     stages.push(args);
   };
   await assert.rejects(deployment.run(), /Supporters conflict/);
-  assert.deepEqual(stages, [['--test'], 'prepare']);
+  assert.deepEqual(stages, [['scripts/build-activities.js'], ['--test'], 'prepare']);
 });
 
 test('read-only and alternate-site deployments never apply production supporters changes', async () => {
@@ -71,7 +72,7 @@ test('read-only and alternate-site deployments never apply production supporters
     };
     if (options.session) await assert.rejects(deployment.run(), /Stop after transfer starts/);
     else await deployment.run();
-    assert.deepEqual(stages, options.prepareOnly ? [['--test'], 'prepare'] : [['--test'], 'prepare', 'transfer']);
+    assert.deepEqual(stages, options.prepareOnly ? [['scripts/build-activities.js'], ['--test'], 'prepare'] : [['scripts/build-activities.js'], ['--test'], 'prepare', 'transfer']);
   }
 });
 
@@ -84,4 +85,32 @@ test('deployment rejects a healthy stale process until the expected release is r
   t.mock.method(globalThis, 'fetch', async () => ({ ok: true, json: async () => ({ status: 'ok', release: ++requests === 1 ? 'release-stale' : 'release-expected' }) }));
   await deployment.verifyHealth();
   assert.equal(requests, 2);
+});
+
+test('only new and changed files are sent when the running release is verified', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'deployment-changes-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const put = (name, value) => { const path = join(root, name); mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, value); };
+  for (const path of Deployment.runtimeFiles) put(path, 'same');
+  put('src/A.js', 'old');
+  const first = new Deployment(root); first.prepare(); first.saveResult(false);
+  const running = first.release.split(/[\\/]/).at(-1);
+  t.mock.method(globalThis, 'fetch', async () => ({ ok: true, json: async () => ({ status: 'ok', release: running }) }));
+  put('src/A.js', 'new'); put('src/B.js', 'added');
+  const next = new Deployment(root);
+  next.baseline = await next.findBaseline();
+  assert.equal(next.baseline.name, running);
+  next.prepare();
+  assert.deepEqual([...next.changed].sort(), ['config/release.json', 'src/A.js', 'src/B.js']);
+  assert.equal(existsSync(join(next.upload, 'assets/bot-banner.png')), false);
+  assert.equal(readFileSync(join(next.upload, 'src/A.js'), 'utf8'), 'new');
+  const commands = readFileSync(next.script, 'utf8');
+  assert.match(commands, /get [^\n]*app\/src\/A\.js/);
+  assert.doesNotMatch(commands, /get [^\n]*(B\.js|assets)/);
+  assert.match(commands, /put [^\n]*upload/);
+  assert.equal(await new Deployment(root, { full: true }).findBaseline(), null);
+  // An interrupted later upload may have left mixed files behind.
+  put(`deployment/${next.release.split(/[\\/]/).at(-1)}/transfer-started`, 'x');
+  utimesSync(join(next.release, 'transfer-started'), new Date(Date.now() + 5000), new Date(Date.now() + 5000));
+  assert.equal(await new Deployment(root).findBaseline(), null);
 });

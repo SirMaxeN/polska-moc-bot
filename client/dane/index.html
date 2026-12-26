@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Moje dane</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="status" role="status">Łączę z Discordem…</div>
+  <div class="app">
+    <header>
+      <div><h1>Moje dane</h1><p class="muted" id="who"></p></div>
+      <button type="button" class="btn helpbtn" data-help aria-label="Pomoc do tego ekranu">? Pomoc</button>
+    </header>
+    <form id="form" novalidate>
+      <div>
+        <p class="notice" id="notice" hidden></p>
+        <button type="button" class="btn" id="check" hidden></button>
+        <div id="fields"></div>
+        <details class="phone">
+          <summary>Skaner w telefonie</summary>
+          <section>
+            <h3>Połącz telefon</h3>
+            <p class="muted">Botysław Skaner odczyta zasoby z gry i sam je zapisze. W aplikacji wybierz Opcje → Połącz z Discordem i wpisz kod.</p>
+            <div id="code" aria-live="polite"></div>
+            <div class="actions"><button type="button" class="btn" id="pair">Pokaż kod</button><button type="button" class="btn" id="unpair">Odłącz telefony</button></div>
+          </section>
+          <section>
+            <h3>Wklej dane ze skanera</h3>
+            <p class="muted">Skopiuj w aplikacji komendę /import i wklej ją tutaj. Pola wypełnią się same, a Ty je sprawdzisz i zapiszesz.</p>
+            <textarea id="paste" aria-label="Komenda skopiowana ze skanera" autocomplete="off" spellcheck="false"></textarea>
+            <button type="button" class="btn" id="fill">Wypełnij pola</button>
+          </section>
+        </details>
+      </div>
+      <aside><h2>Twoje punkty</h2><p class="muted">Zmieniają się, gdy wpisujesz. Każdy dzień liczymy osobno.</p><div id="days"></div></aside>
+      <footer><div class="num"><span class="muted" id="when"></span><b id="now"></b></div><button type="button" class="btn primary" id="save">Zapisz</button></footer>
+    </form>
+  </div>
+  <div id="toast" class="toast" role="status" hidden></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

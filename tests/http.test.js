@@ -20,6 +20,11 @@ test('HTTP verifies exact raw bodies, signatures, timestamps and application ide
   const banner = await fetch(url.replace('/interactions', '/banner.png'));
   assert.equal(banner.headers.get('content-type'), 'image/png');
   assert.equal(Buffer.from(await banner.arrayBuffer()).subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+  for (const name of ['reports-panel.png', 'data-panel.png']) {
+    const picture = await fetch(url.replace('/interactions', `/botyslaw-smith/${name}`));
+    assert.equal(picture.status, 200);
+    assert.equal(picture.headers.get('content-type'), 'image/png');
+  }
   const vacationBanner = await fetch(url.replace('/interactions', '/botyslaw-smith/vacation-panel.png'));
   assert.equal(vacationBanner.status, 200);
   assert.equal(vacationBanner.headers.get('content-type'), 'image/png');

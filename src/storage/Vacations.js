@@ -78,6 +78,12 @@ export class Vacations {
       AND (? IS NULL OR user_id = ?) ORDER BY starts_on, id LIMIT 6 OFFSET ?`).all(guildId, today, userId, userId, offset);
   }
 
+  /** Members whose vacation covers the given day. */
+  away(guildId, day) {
+    return this.db.prepare('SELECT DISTINCT user_id FROM vacations WHERE guild_id = ? AND cancelled = 0 AND starts_on <= ? AND ends_on >= ?')
+      .all(guildId, day, day).map(row => row.user_id);
+  }
+
   cancelPlanned(guildId, userId, today) {
     return this.db.prepare(`UPDATE vacations SET cancelled = 1 WHERE guild_id = ? AND user_id = ?
       AND cancelled = 0 AND starts_on > ?`).run(guildId, userId, today).changes;

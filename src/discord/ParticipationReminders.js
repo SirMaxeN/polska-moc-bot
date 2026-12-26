@@ -153,6 +153,21 @@ export class ParticipationReminders {
     return messages;
   }
 
+  static plainName(member) { return member.nick || member.user.global_name || member.user.username; }
+
+  /** Members without an entry this week, and members whose last entry is older than today's game reset. */
+  attendance(status, players, now) {
+    const start = this.database.calendar.boundary(now.toISOString().slice(0, 10)).getTime();
+    const saved = new Map(players.map(player => [player.user_id, player]));
+    const missing = [], stale = [];
+    for (const member of [...status.participants].sort((a, b) => compareNames(ParticipationReminders.plainName(a), ParticipationReminders.plainName(b)))) {
+      const player = saved.get(member.user.id);
+      if (!player) missing.push(member);
+      else if (!player.updated_at || Date.parse(player.updated_at) < start) stale.push(member);
+    }
+    return { missing, stale };
+  }
+
   async messages(guildId, now) {
     const roles = this.database.participationRoles(guildId);
     if (!roles.length) return [];
@@ -162,16 +177,9 @@ export class ParticipationReminders {
     catch {
       return [{ content: '⚠️ Nie udało się sprawdzić listy uczestników. Zarząd: sprawdź Server Members Intent i dostęp bota. Lista brakujących aktualizacji jest chwilowo niedostępna.', allowed_mentions: { parse: [] } }];
     }
-    const calendar = this.database.calendar;
-    const key = now.toISOString().slice(0, 10);
-    const start = calendar.boundary(key);
-    const players = new Map(snapshot.players.map(player => [player.user_id, player]));
-    const missing = [], stale = [];
-    for (const member of [...status.participants].sort((a, b) => compareNames(a.nick || a.user.global_name || a.user.username, b.nick || b.user.global_name || b.user.username))) {
-      const player = players.get(member.user.id);
-      if (!player) missing.push(`❗ ${ParticipationReminders.displayName(member)}`);
-      else if (!player.updated_at || Date.parse(player.updated_at) < start.getTime()) stale.push(ParticipationReminders.displayName(member));
-    }
+    const lists = this.attendance(status, snapshot.players, now);
+    const missing = lists.missing.map(member => `❗ ${ParticipationReminders.displayName(member)}`);
+    const stale = lists.stale.map(member => ParticipationReminders.displayName(member));
     const messages = [];
     for (const [title, entries] of [['🔴 Bez wpisu w tym tygodniu', missing], ['🕒 Zapisani, ale bez dzisiejszej aktualizacji', stale]]) {
       const heading = `**${title}: ${entries.length}**`;

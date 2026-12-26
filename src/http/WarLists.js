@@ -2,15 +2,19 @@ import { randomUUID } from 'node:crypto';
 import { WarReport } from '../discord/WarReport.js';
 import { planHybridWar,validateProfiles,validateSimulation } from '../domain/WarSimulation.js';
 import { simulateClanBrawl } from '../domain/ClanBrawl.js';
+import { noEdits,validateEdits } from '../domain/WarEdits.js';
 import { battleWindow,matchWar,validateRoster } from '../domain/WarPreparation.js';
 export class WarLists {
- constructor(database,clock=()=>Date.now()) {this.database=database;this.clock=clock;database.db.exec('CREATE TABLE IF NOT EXISTS war_lists(guild_id TEXT NOT NULL,war_day TEXT NOT NULL,request_id TEXT NOT NULL,author TEXT NOT NULL,created_at TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(guild_id,war_day)); CREATE TABLE IF NOT EXISTS war_brawls(guild_id TEXT NOT NULL, preview INTEGER NOT NULL, observed_at INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(guild_id,preview))');}
+ constructor(database,clock=()=>Date.now()) {this.database=database;this.clock=clock;database.db.exec('CREATE TABLE IF NOT EXISTS war_lists(guild_id TEXT NOT NULL,war_day TEXT NOT NULL,request_id TEXT NOT NULL,author TEXT NOT NULL,created_at TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(guild_id,war_day)); CREATE TABLE IF NOT EXISTS war_brawls(guild_id TEXT NOT NULL, preview INTEGER NOT NULL, observed_at INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(guild_id,preview)); CREATE TABLE IF NOT EXISTS war_drafts(guild_id TEXT NOT NULL,war_day TEXT NOT NULL,request_id TEXT NOT NULL,author TEXT NOT NULL,created_at TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(guild_id,war_day))');}
+ /** True once management can publish from the reports activity: a Sunday scan then waits as a draft instead of going to the clan. */
+ drafts=()=>false;
+ draft(guildId,day=this.officialDay()) {return day?this.database.db.prepare('SELECT * FROM war_drafts WHERE guild_id=? AND war_day=?').get(guildId,day)??null:null;}
  current(device,testMode=false) {const day=testMode?"TEST":battleWindow(new Date(this.clock()));if(!day) throw new Error('Lista wojenna dostępna od niedzieli 01:00 do poniedziałku 01:00 (Polska).');return {day,row:this.database.db.prepare('SELECT * FROM war_lists WHERE guild_id=? AND war_day=?').get(device.guild_id,day)};}
  /** What the app shows before a scan: is the Sunday list already taken, and when was the visible list last saved. */
  status(device) {
   const find=day=>this.database.db.prepare('SELECT war_day,created_at FROM war_lists WHERE guild_id=? AND war_day=?').get(device.guild_id,day);
   const day=battleWindow(new Date(this.clock()))??null;
-  const real=day?find(day):null;
+  const real=day?this.draft(device.guild_id,day)??find(day):null;
   const calendar=this.database.calendar;
   const weekStart=calendar?calendar.boundary(calendar.cycle(new Date(this.clock())).monday).getTime():-Infinity;
   const preview=find('TEST');
@@ -46,18 +50,20 @@ export class WarLists {
   }
   const plan=body.simulation?planHybridWar(validateSimulation(body,ours,enemies,this.clock(),{allowUnknown:true}),ours,enemies,body.own_bonus,body.enemy_bonus):matchWar(ours,enemies,ownBoost,enemyBoost);
   return this.database.transaction(()=>{
-   const old=this.database.db.prepare('SELECT * FROM war_lists WHERE guild_id=? AND war_day=?').get(device.guild_id,day);
+   const held=!testMode&&this.drafts(),table=held?'war_drafts':'war_lists';
+   const old=(held?this.draft(device.guild_id,day):null)??this.database.db.prepare('SELECT * FROM war_lists WHERE guild_id=? AND war_day=?').get(device.guild_id,day);
+   const mark=held?{draft:true}:{};
    if(old && !testMode) {
-    if(old.request_id===body.request_id)return {status:'saved',war_day:day,brawl:JSON.parse(old.payload).plan?.brawl??null};
+    if(old.request_id===body.request_id)return {...mark,status:'saved',war_day:day,brawl:JSON.parse(old.payload).plan?.brawl??null};
     // Only management may replace the Sunday list, and only after confirming in the app.
     if(!(body.overwrite===true&&device.manager===true))throw new Error(device.manager?'Lista na tę wojnę już istnieje. Potwierdź aktualizację w aplikacji.':'Lista na tę wojnę już istnieje. Zapis został zablokowany.');
-    this.database.db.prepare('DELETE FROM war_lists WHERE guild_id=? AND war_day=?').run(device.guild_id,day);
-    this.database.db.prepare('INSERT INTO war_lists VALUES(?,?,?,?,?,?)').run(device.guild_id,day,body.request_id,device.user_id,new Date(this.clock()).toISOString(),JSON.stringify({...body,plan}));
-    return {status:'saved',war_day:day,updated:true,brawl:plan.brawl??null};
+    this.database.db.prepare(`DELETE FROM ${table} WHERE guild_id=? AND war_day=?`).run(device.guild_id,day);
+    this.database.db.prepare(`INSERT INTO ${table} VALUES(?,?,?,?,?,?)`).run(device.guild_id,day,body.request_id,device.user_id,new Date(this.clock()).toISOString(),JSON.stringify({...body,plan}));
+    return {...mark,status:'saved',war_day:day,updated:true,brawl:plan.brawl??null};
    }
    if(testMode)this.database.db.prepare('DELETE FROM war_lists WHERE guild_id=? AND war_day=?').run(device.guild_id,day);
-   this.database.db.prepare('INSERT INTO war_lists VALUES(?,?,?,?,?,?)').run(device.guild_id,day,body.request_id,device.user_id,new Date(this.clock()).toISOString(),JSON.stringify({...body,plan}));
-   return {status:'saved',war_day:day,created:true,brawl:plan.brawl??null};
+   this.database.db.prepare(`INSERT INTO ${table} VALUES(?,?,?,?,?,?)`).run(device.guild_id,day,body.request_id,device.user_id,new Date(this.clock()).toISOString(),JSON.stringify({...body,plan}));
+   return {...mark,status:'saved',war_day:day,created:true,brawl:plan.brawl??null};
   });
  }
  /** One war list: the locked Sunday list during the war window, otherwise the latest repeatable list with equal bonuses. */
@@ -74,6 +80,30 @@ export class WarLists {
   const day=this.officialDay();
   return day?this.database.db.prepare('SELECT * FROM war_lists WHERE guild_id=? AND war_day=?').get(guildId,day)??null:null;
  }
+ /** The week's list as management edits it: the scan waiting as a draft, otherwise the official list. */
+ editable(guildId) {return this.draft(guildId)??this.official(guildId);}
+ /** Lists of earlier weeks that the clan has seen, newest first. */
+ archive(guildId,limit=12) {
+  return this.database.db.prepare("SELECT * FROM war_lists WHERE guild_id=? AND war_day<>'TEST' AND war_day<>? ORDER BY war_day DESC LIMIT ?").all(guildId,this.officialDay()??'',limit);
+ }
+ /**
+  * Management publishes the scan with its manual choices as this week's official list.
+  * `base` and `published` name what the person was looking at, so nobody overwrites newer work unknowingly.
+  */
+ publish(guildId,userId,{base,published=null,edits=noEdits()}) {
+  return this.database.transaction(()=>{
+   const day=this.officialDay(),source=this.editable(guildId),old=this.official(guildId);
+   if(!source)throw new Error('Nie ma jeszcze listy do opublikowania.');
+   if(source.request_id!==base||(old?.request_id??null)!==published)throw new Error('Lista zmieniła się w międzyczasie. Odśwież raporty i sprawdź ją jeszcze raz.');
+   const payload=JSON.parse(source.payload),checked=validateEdits(payload,edits),request_id=randomUUID(),now=new Date(this.clock()).toISOString();
+   // The untouched scan stays as the base of later changes.
+   if(!this.draft(guildId))this.database.db.prepare('INSERT INTO war_drafts VALUES(?,?,?,?,?,?)').run(guildId,day,source.request_id,source.author,source.created_at,source.payload);
+   this.database.db.prepare('DELETE FROM war_drafts WHERE guild_id=? AND war_day<?').run(guildId,day);
+   this.database.db.prepare('DELETE FROM war_lists WHERE guild_id=? AND war_day=?').run(guildId,day);
+   this.database.db.prepare('INSERT INTO war_lists VALUES(?,?,?,?,?,?)').run(guildId,day,request_id,userId,now,JSON.stringify({...payload,edits:checked}));
+   return {war_day:day,request_id,updated:!!old};
+  });
+ }
  /** Management: the current preview becomes this week's official list, on any day. */
  promote(guildId,userId) {
   const preview=this.preview(guildId),day=this.officialDay();
@@ -82,6 +112,7 @@ export class WarLists {
   const payload={...JSON.parse(preview.payload),test_mode:false,war_day:day,promoted:true};
   return this.database.transaction(()=>{
    this.database.db.prepare('DELETE FROM war_lists WHERE guild_id=? AND war_day=?').run(guildId,day);
+   this.database.db.prepare('DELETE FROM war_drafts WHERE guild_id=? AND war_day=?').run(guildId,day);
    const request_id=randomUUID();
    this.database.db.prepare('INSERT INTO war_lists VALUES(?,?,?,?,?,?)').run(guildId,day,request_id,userId,new Date(this.clock()).toISOString(),JSON.stringify(payload));
    return {war_day:day,request_id};
@@ -94,6 +125,20 @@ export class WarLists {
   const weekStart=calendar?calendar.boundary(calendar.cycle(new Date(this.clock())).monday).getTime():-Infinity;
   return row&&Date.parse(row.created_at)>=weekStart?row:null;
  }
+ /** Clan brawl estimates of this game week, the ones matching the kind of list first. */
+ estimates(guildId,previewMode) {
+  const calendar=this.database.calendar;
+  const weekStart=calendar?calendar.boundary(calendar.cycle(new Date(this.clock())).monday).getTime():0;
+  return this.database.db.prepare('SELECT * FROM war_brawls WHERE guild_id=? AND observed_at>=? ORDER BY (preview=?) DESC, observed_at DESC').all(guildId,weekStart,Number(previewMode));
+ }
+ /** The stored list with the newest brawl estimate made for the same clans and bonuses. */
+ withBrawl(row,estimates) {
+  const payload=JSON.parse(row.payload);
+  const sameBonus=(a,b)=>a.damage===b.damage&&a.health===b.health;
+  const estimate=estimates.filter(x=>x.observed_at>=Date.parse(row.created_at)).map(x=>JSON.parse(x.payload)).find(x=>x.own_clan===payload.own_clan&&x.enemy_clan===payload.enemy_clan&&sameBonus(x.own_bonus,payload.own_bonus)&&sameBonus(x.enemy_bonus,payload.enemy_bonus)&&x.equalTech===(payload.test_mode===true&&payload.real_tech!==true));
+  if(estimate)payload.plan.brawl=estimate.brawl;
+  return payload;
+ }
  /**
   * /report war-list shows only the official Sunday list; previews live under /report war-list-preview,
   * so nobody mistakes an equal-tech preview for the real assignments.
@@ -101,16 +146,8 @@ export class WarLists {
  report(guildId,userId,now,page=0,previewMode=false) {
   const empty=content=>({content,embeds:[],components:[],attachments:[],allowed_mentions:{parse:[]}});
   const row=previewMode?this.preview(guildId):this.official(guildId);
-  const calendar=this.database.calendar;
-  const weekStart=calendar?calendar.boundary(calendar.cycle(new Date(this.clock())).monday).getTime():-Infinity;
-  const estimates=this.database.db.prepare('SELECT * FROM war_brawls WHERE guild_id=? AND observed_at>=? ORDER BY (preview=?) DESC, observed_at DESC').all(guildId,Number.isFinite(weekStart)?weekStart:0,Number(previewMode));
-  if(row){
-   const payload=JSON.parse(row.payload);
-   const sameBonus=(a,b)=>a.damage===b.damage&&a.health===b.health;
-   const estimate=estimates.filter(x=>x.observed_at>=Date.parse(row.created_at)).map(x=>JSON.parse(x.payload)).find(x=>x.own_clan===payload.own_clan&&x.enemy_clan===payload.enemy_clan&&sameBonus(x.own_bonus,payload.own_bonus)&&sameBonus(x.enemy_bonus,payload.enemy_bonus)&&x.equalTech===(payload.test_mode===true&&payload.real_tech!==true));
-   if(estimate)payload.plan.brawl=estimate.brawl;
-   return WarReport.render({...row,payload:JSON.stringify(payload)},userId,page,previewMode);
-  }
+  const estimates=this.estimates(guildId,previewMode);
+  if(row)return WarReport.render({...row,payload:JSON.stringify(this.withBrawl(row,estimates))},userId,page,previewMode);
   if(estimates.length){
    const result=JSON.parse(estimates[0].payload);
    return {...empty(''),embeds:[{title:'🏆 Symulacja bitki',color:0x61d6ac,description:`**${WarReport.clean(result.own_clan)}** vs **${WarReport.clean(result.enemy_clan)}**\n${result.equalTech?'Podgląd · założono równą technologię obu klanów.':'Na podstawie odczytanej technologii obu klanów.'}\n\n${WarReport.brawlLine(result.brawl)}`}]};
@@ -118,6 +155,7 @@ export class WarLists {
   if(previewMode) {
    return empty('Brak listy poglądowej w tym tygodniu. Uruchom „Odczyt listy wojennej” lub „Symulacja bitki” w aplikacji.');
   }
+  if(this.draft(guildId))return empty('⏳ Zarząd sprawdza listę wojenną. Pojawi się tutaj po opublikowaniu.');
   if(!battleWindow(new Date(this.clock())))return empty('⏳ Lista wojenna pojawi się w niedzielę. Czekaj na niedzielny update listy.');
   return empty('Nie utworzono jeszcze niedzielnej listy wojennej. Uruchom „Odczyt listy wojennej” w aplikacji.');
  }

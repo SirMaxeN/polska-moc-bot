@@ -4,12 +4,13 @@ import { readFileSync } from 'node:fs';
 import { discordMessageBody } from './DiscordMessageBody.js';
 
 export class InteractionServer {
-  constructor(publicKey, commands, applicationId, mobile = null) {
+  constructor(publicKey, commands, applicationId, mobile = null, activities = null) {
     if (!/^[a-f\d]{64}$/i.test(publicKey ?? '')) throw new Error('DISCORD_PUBLIC_KEY must contain 64 hexadecimal characters.');
     this.key = createPublicKey({ key: Buffer.from(`302a300506032b6570032100${publicKey}`, 'hex'), format: 'der', type: 'spki' });
     this.commands = commands;
     this.applicationId = applicationId;
     this.mobile = mobile;
+    this.activities = activities;
     this.pending = new Map();
     try {
       const release = JSON.parse(readFileSync(new URL('../../config/release.json', import.meta.url), 'utf8')).release;
@@ -18,6 +19,9 @@ export class InteractionServer {
     this.publicImages = new Map([
       ['banner.png', readFileSync(new URL('../../assets/bot-banner.png', import.meta.url))],
       ['vacation-panel.png', readFileSync(new URL('../../assets/vacation-panel.png', import.meta.url))],
+      ['reports-panel.png', readFileSync(new URL('../../assets/reports-panel.png', import.meta.url))],
+      ['management-panel.png', readFileSync(new URL('../../assets/management-panel.png', import.meta.url))],
+      ['data-panel.png', readFileSync(new URL('../../assets/data-panel.png', import.meta.url))],
       ['recruiting-panel.png', readFileSync(new URL('../../assets/recruiting-panel.png', import.meta.url))],
     ]);
     this.server = createServer({ maxHeaderSize: 8192 }, (request, response) => this.receive(request, response));
@@ -39,6 +43,7 @@ export class InteractionServer {
   async receive(request, response) {
     try {
       const path = new URL(request.url, 'http://localhost').pathname;
+      if (this.activities && await this.activities.receive(request, response, path, this.send.bind(this))) return;
       if (this.mobile && await this.mobile.receive(request, response, path, this.send.bind(this))) return;
       const imageName = /^\/(?:discord\/(?:botyslaw-smith\/)?)?([^/]+)$/.exec(path)?.[1];
       const image = request.method === 'GET' && this.publicImages.get(imageName);

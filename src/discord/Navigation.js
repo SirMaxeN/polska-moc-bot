@@ -17,11 +17,26 @@ export class Navigation {
 
   static all(userId) { return [...this.update(userId), ...this.reports(userId)]; }
 
-  static start(userId) {
+  /**
+   * The private player menu: the form, the reports, and only what no Activity covers yet.
+   * `links` are the configured Activities (Activities.links()); without one, its button opens the Discord version. The management panel is left out on purpose: it has its own channel.
+   */
+  static start(userId, links = []) {
+    const activity = name => links.find(link => link.name === name);
+    const button = (style, label, name, id) => ({ type: 2, style, label, emoji: { name }, custom_id: id });
+    const main = (name, label, emoji, id) => activity(name)
+      ? button(1, label, emoji, `activity:${name}`) : button(1, label, emoji, id);
     return { content: '**🏠 BotysławSmith: menu gracza**\nWybierz opcję. Ten panel i raporty widzisz tylko Ty.', embeds: [],
-      components: [...this.all(userId), { type: 1, components: [
-        ...[['help', 'Pomoc', '❓'], ['tech-show', 'Pokaż tech', '🔬']]
-          .map(([action, label, name]) => ({ type: 2, style: 2, label, emoji: { name }, custom_id: `menu:${userId}:${action}` })),
+      components: [{ type: 1, components: [
+        main('dane', 'Formularz', '✏️', `resources:${userId}:open`),
+        main('raporty', 'Raporty', '📊', `menu:${userId}:reports`),
+      ] }, { type: 1, components: [
+        // The Discord form holds five fields, so costs and extra resources keep their buttons until the Activity takes over.
+        ...(activity('dane') ? [] : [button(2, 'Edytuj koszty', '🔑', `resources:${userId}:costs`), button(2, 'Dodatkowe informacje', '🧪', `resources:${userId}:open-extra`)]),
+        // The reports show the clan technology to everyone.
+        ...(activity('raporty') ? [] : [button(2, 'Pokaż tech', '🔬', `menu:${userId}:tech-show`)]),
+        button(2, 'Połącz telefon', '📱', `menu:${userId}:phone`),
+        button(2, 'Pomoc', '❓', `menu:${userId}:help`),
       ] }] };
   }
 

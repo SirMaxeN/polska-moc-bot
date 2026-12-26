@@ -8,6 +8,7 @@
   },
   "scripts": {
     "start": "node --env-file-if-exists=.env app.js",
+    "build": "node scripts/build-activities.js",
     "test": "node --test",
     "register": "node --env-file-if-exists=.env scripts/register.js",
     "deploy": "node scripts/deploy.js",
@@ -15,6 +16,7 @@
     "backup": "node --env-file-if-exists=.env scripts/maintenance.js --backup",
     "diagnostics": "node --env-file-if-exists=.env scripts/diagnostics.js",
     "diagnostics:pull": "node scripts/pull-diagnostics.js",
+    "start-page": "node scripts/push-start-page.js",
     "supporters": "node scripts/push-supporters.js",
     "check:repo": "node scripts/RepositoryAudit.js"
   },
@@ -22,5 +24,9 @@
     "@resvg/resvg-wasm": "2.6.2",
     "@tesseract.js-data/eng": "1.0.0",
     "tesseract.js-core": "7.0.0"
+  },
+  "devDependencies": {
+    "@discord/embedded-app-sdk": "2.5.0",
+    "esbuild": "0.28.2"
   }
 }

@@ -66,6 +66,18 @@ export class ClanRankings {
   });
   return {status:'saved'};
  }
+ /** The newest ranking for the reports, with places and power compared to the scan before it. */
+ overview(guildId) {
+  const [saved,...older]=this.history(guildId);
+  if(!saved)return null;
+  const {clan,rows}=JSON.parse(saved.payload);
+  const before=older.map(scan=>JSON.parse(scan.payload)).find(scan=>sameClan({clan,rows},scan));
+  const previous=new Map((before?.rows??[]).map((player,place)=>[identity(player.name),{place,power:player.power}]));
+  return {clan,at:new Date(saved.observed_at).toISOString(),compared:!!before,rows:rows.map((player,place)=>{
+   const old=previous.get(identity(player.name));
+   return {name:player.name,power:player.power,win:winShare(player,rows.length-1),estimated:powerOnly(player),move:old?old.place-place:null,powerBefore:old?.power??null};
+  })};
+ }
  status(guildId) {
   const [saved]=this.history(guildId);
   return {ranking_updated_at:saved?new Date(saved.observed_at).toISOString():null,ranking_members:saved?JSON.parse(saved.payload).rows?.length??0:0};

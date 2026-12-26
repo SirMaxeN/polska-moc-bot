@@ -8,8 +8,12 @@ import { UserInputError } from '../domain/UserInputError.js';
 import { Vacations } from './Vacations.js';
 import { ActivityHistory } from './ActivityHistory.js';
 import { RecordScreenshotStore } from './RecordScreenshotStore.js';
+import { ReportStore } from './ReportStore.js';
+import { ScoringService } from '../domain/ScoringService.js';
 
 export class Database {
+  /** How long a pressed button waits for its Activity to open. */
+  static launchMs = 30000;
   constructor(path, calendar, backupDirectory = './backups') {
     this.calendar = calendar;
     this.forgeSettingsDirectory = path === ':memory:' ? null : dirname(resolve(path));
@@ -23,6 +27,7 @@ export class Database {
     this.activityHistory = new ActivityHistory(this.db);
     this.vacations = new Vacations(this.db);
     this.recordScreenshots = new RecordScreenshotStore(this.db);
+    this.reportStore = new ReportStore(this.db);
     if (path !== ':memory:' && process.platform !== 'win32') chmodSync(path, 0o600);
     this.db.exec(`PRAGMA journal_mode=WAL;
       CREATE TABLE IF NOT EXISTS guilds (id TEXT PRIMARY KEY, cycle TEXT NOT NULL, season INTEGER NOT NULL DEFAULT 1);
@@ -43,11 +48,20 @@ export class Database {
       CREATE TABLE IF NOT EXISTS management_settings (guild_id TEXT PRIMARY KEY, roles TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS ping_events (guild_id TEXT PRIMARY KEY, sent_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS ping_targets (guild_id TEXT PRIMARY KEY, kind TEXT NOT NULL, role_id TEXT);
+      CREATE TABLE IF NOT EXISTS clan_panels (guild_id TEXT NOT NULL, kind TEXT NOT NULL, channel_id TEXT NOT NULL, message_id TEXT NOT NULL, PRIMARY KEY(guild_id,kind));
+      DROP TABLE IF EXISTS activity_launches; -- one release without the player; its rows lived for seconds
+      CREATE TABLE IF NOT EXISTS screen_launches (id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id TEXT NOT NULL, channel_id TEXT NOT NULL, user_id TEXT NOT NULL, screen TEXT NOT NULL, created_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS reminder_settings (guild_id TEXT PRIMARY KEY, channel_id TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS reminder_jobs (guild_id TEXT NOT NULL, cycle TEXT NOT NULL,
         state TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0,
         next_attempt INTEGER NOT NULL DEFAULT 0, lease_until INTEGER NOT NULL DEFAULT 0,
         claim TEXT, message_id TEXT, sent_at TEXT, PRIMARY KEY(guild_id,cycle));`);
+    // One release had a single start post. It becomes the reports post, so republishing also removes the old message.
+    if (this.db.prepare('PRAGMA table_info(start_panels)').all().length) {
+      this.db.exec(`BEGIN IMMEDIATE;
+        INSERT OR IGNORE INTO clan_panels SELECT guild_id,'reports',channel_id,message_id FROM start_panels;
+        DROP TABLE start_panels; COMMIT;`);
+    }
     if (!this.db.prepare('PRAGMA table_info(reminder_jobs)').all().some(column => column.name === 'sent_at')) {
       this.db.exec('ALTER TABLE reminder_jobs ADD COLUMN sent_at TEXT');
     }
@@ -100,6 +114,7 @@ export class Database {
         const insert = this.db.prepare('INSERT INTO tech VALUES(?,?,?)');
         for (const [key, , value] of Technology.entries) insert.run(guildId, key, value);
       } else if (guild.cycle < cycle) {
+        this.saveFinishedWeek(guildId, guild.cycle, this.calendar.boundary(current.monday).toISOString());
         // A delayed reset or calendar correction must retain resources updated after
         // the actual game boundary, including saves during the old schedule's extra hour.
         this.db.prepare('DELETE FROM resources WHERE guild_id=? AND updated_at<?')
@@ -112,18 +127,33 @@ export class Database {
     });
   }
 
+  /** Keeps the clan's possible points of the week that is being cleared. A problem here must never block the reset. */
+  saveFinishedWeek(guildId, cycle, boundary) {
+    try {
+      const players = this.players(guildId).filter(player => player.updated_at < boundary);
+      if (!players.length) return;
+      const { days } = new ScoringService().clan(players, this.techValues(guildId));
+      this.reportStore.saveWeek(guildId, cycle, { players: players.length, days: days.slice(0, 5).map(day => day.total) });
+    } catch (error) { console.error('Week history was not saved:', error.code ?? error.name); }
+  }
+
+  techValues(guildId) {
+    return { ...Technology.defaults(), ...Object.fromEntries(this.db.prepare('SELECT key,value FROM tech WHERE guild_id=?').all(guildId).map(row => [row.key, row.value])) };
+  }
+
+  players(guildId) {
+    return this.db.prepare(`SELECT p.*,r.skill_tickets,r.mount_keys,r.hammers,r.pets,r.mounts,r.green_vials,r.gems,r.red_vials,r.shells,r.coins,r.updated_at
+        FROM players p JOIN resources r ON p.guild_id=r.guild_id AND p.user_id=r.user_id
+        WHERE p.guild_id=? ORDER BY p.name,p.user_id`).all(guildId);
+  }
+
   checkAll(now = new Date()) {
     for (const { id } of this.db.prepare('SELECT id FROM guilds').all()) this.ensure(id, now);
   }
 
   snapshot(guildId, now = new Date()) {
     this.ensure(guildId, now);
-    return this.transaction(() => ({
-      tech: { ...Technology.defaults(), ...Object.fromEntries(this.db.prepare('SELECT key,value FROM tech WHERE guild_id=?').all(guildId).map(row => [row.key, row.value])) },
-      players: this.db.prepare(`SELECT p.*,r.skill_tickets,r.mount_keys,r.hammers,r.pets,r.mounts,r.green_vials,r.gems,r.red_vials,r.shells,r.coins,r.updated_at
-        FROM players p JOIN resources r ON p.guild_id=r.guild_id AND p.user_id=r.user_id
-        WHERE p.guild_id=? ORDER BY p.name,p.user_id`).all(guildId),
-    }));
+    return this.transaction(() => ({ tech: this.techValues(guildId), players: this.players(guildId) }));
   }
 
   profile(guildId, userId) {
@@ -135,6 +165,7 @@ export class Database {
   update(guildId, userId, name, values, now = new Date(), afterWrite = () => {}) {
     this.ensure(guildId, now);
     return this.transaction(() => {
+      const before = this.profile(guildId, userId);
       this.db.prepare(`INSERT INTO players(guild_id,user_id,name) VALUES(?,?,?)
         ON CONFLICT(guild_id,user_id) DO UPDATE SET name=excluded.name`).run(guildId, userId, name);
       if ('skill_cost_x5' in values) this.db.prepare('UPDATE players SET skill_cost_x5=? WHERE guild_id=? AND user_id=?')
@@ -150,6 +181,7 @@ export class Database {
           WHERE guild_id=? AND user_id=?`).run(...fields.map(field => values[field]), now.toISOString(), guildId, userId);
       }
       const player = this.profile(guildId, userId);
+      if (fields.length) this.reportStore.recordChanges(guildId, userId, before, player, now.toISOString());
       afterWrite(player);
       return player;
     });
@@ -237,6 +269,45 @@ export class Database {
     const data = { ...update, updatedAt: Number(now) };
     if (this.forgeSettingsDirectory) this.writeForgeSetting('champion', guildId, data);
     else this.memoryForgeChampions.set(guildId, data);
+  }
+
+  /** The published post of one kind (see ClanPanel.kinds): { channelId, messageId } or null. */
+  clanPanel(guildId, kind) {
+    const row = this.db.prepare('SELECT channel_id,message_id FROM clan_panels WHERE guild_id=? AND kind=?').get(guildId, kind);
+    return row ? { channelId: row.channel_id, messageId: row.message_id } : null;
+  }
+
+  clanPanels() {
+    return this.db.prepare('SELECT guild_id,kind,channel_id,message_id FROM clan_panels ORDER BY guild_id,kind').all()
+      .map(row => ({ guildId: row.guild_id, kind: row.kind, channelId: row.channel_id, messageId: row.message_id }));
+  }
+
+  setClanPanel(guildId, kind, panel) {
+    if (panel === null) return this.db.prepare('DELETE FROM clan_panels WHERE guild_id=? AND kind=?').run(guildId, kind);
+    this.db.prepare(`INSERT INTO clan_panels VALUES(?,?,?,?) ON CONFLICT(guild_id,kind)
+      DO UPDATE SET channel_id=excluded.channel_id,message_id=excluded.message_id`).run(guildId, kind, panel.channelId, panel.messageId);
+  }
+
+  /** Remembers which screen a button is about to open; Discord cannot pass it to the Activity itself. */
+  addLaunch(guildId, channelId, userId, screen, now = Date.now()) {
+    this.db.prepare('DELETE FROM screen_launches WHERE created_at<? OR guild_id=? AND user_id=?').run(now - Database.launchMs, guildId, userId);
+    this.db.prepare('INSERT INTO screen_launches(guild_id,channel_id,user_id,screen,created_at) VALUES(?,?,?,?,?)').run(guildId, channelId, userId, screen, now);
+  }
+
+  /** The oldest waiting screen of the channel, handed out once. */
+  takeLaunch(guildId, channelId, now = Date.now()) {
+    return this.db.prepare(`DELETE FROM screen_launches WHERE id=(SELECT id FROM screen_launches
+      WHERE guild_id=? AND channel_id=? AND created_at>=? ORDER BY id LIMIT 1) RETURNING screen`).get(guildId, channelId, now - Database.launchMs)?.screen ?? null;
+  }
+
+  /** What this player's button is waiting for; a screen that is already open looks here, because Discord does not reload it. */
+  playerLaunch(guildId, userId, now = Date.now()) {
+    const row = this.db.prepare('SELECT id,screen,created_at FROM screen_launches WHERE guild_id=? AND user_id=? AND created_at>=?').get(guildId, userId, now - Database.launchMs);
+    return row ? { id: row.id, screen: row.screen, age: now - row.created_at } : null;
+  }
+
+  finishLaunch(guildId, userId, screen) {
+    this.db.prepare('DELETE FROM screen_launches WHERE guild_id=? AND user_id=? AND screen=?').run(guildId, userId, screen);
   }
 
   reminderChannel(guildId) {

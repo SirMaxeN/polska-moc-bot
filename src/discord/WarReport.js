@@ -1,5 +1,4 @@
-import { rebalanceWarAlternatives } from '../domain/WarAlternatives.js';
-import { planHybridWar } from '../domain/WarSimulation.js';
+import { solveWar } from '../domain/WarEdits.js';
 import { warDaySixCeiling } from '../domain/WarDaySix.js';
 /** Short war list. Probabilities are shown only for actual combat simulations; otherwise power. */
 export class WarReport {
@@ -29,30 +28,9 @@ export class WarReport {
   */
  /** The assignments every view shares (report, ping, /copy): unique rivals, leftovers by power, reserves. */
  static compute(row) {
-  const p=JSON.parse(row.payload),simulated=p.plan.type==='simulation';
-  const bestByEnemy=new Map(p.enemies.map(enemy=>[enemy.name,{best:0,known:0}]));
-  if(simulated)for(const assignment of p.plan.assignments)for(const fight of assignment.matchups??[]) {
-   const summary=bestByEnemy.get(fight.name);
-   if(summary&&!fight.error&&Number.isFinite(fight.probability)) {
-    summary.best=Math.max(summary.best,fight.probability);
-    summary.known++;
-   }
-  }
-  // Choose omitted rivals before assigning allies, so a player is not relegated to reserve by an omitted target.
-  const skippable=Math.min(5,Math.max(0,p.enemies.length-45));
-  const tooStrong=simulated&&skippable?p.enemies.map(({name})=>({name,...bestByEnemy.get(name)}))
-   .filter(e=>e.known===p.ours.length&&e.best<.25).sort((x,y)=>x.best-y.best).slice(0,skippable):[];
-  const skip=new Set(tooStrong.map(e=>e.name));
-  const targets=p.enemies.filter(e=>!skip.has(e.name));
-  const plan=simulated?planHybridWar(p.plan,p.ours,targets,p.own_bonus,p.enemy_bonus):rebalanceWarAlternatives(p.plan,p.ours,targets,p.own_bonus,p.enemy_bonus);
-  // Power-only lists keep one distinct slot per ally while rivals remain available.
-  const taken=new Set(plan.assignments.filter(a=>a.main&&!a.shared).map(a=>a.main));
-  for(const a of plan.assignments)if(!simulated&&(!a.main||a.shared)) {
-   const free=targets.filter(e=>!taken.has(e.name)).sort((x,y)=>x.power-y.power)[0];
-   if(free){a.main=free.name;a.shared=false;a.mainSource='power';taken.add(free.name);}
-  }
-  const reserve=assignment=>skip.size>0&&(!assignment.main||assignment.shared);
-  return {p,plan,simulated,tooStrong,skip,reserve,bestByEnemy};
+  const saved=JSON.parse(row.payload),simulated=saved.plan.type==='simulation';
+  const {ours,enemies,...solved}=solveWar(saved,saved.edits);
+  return {p:{...saved,ours,enemies},simulated,...solved};
  }
  /**
   * In-game chat copy: "Player → Rival" (main targets only, no description), packed into messages of at

@@ -27,7 +27,7 @@ test('management roles authorize every former admin entry point, recheck compone
   assert.match(saved.data.content, /Zapisano role/);
   assert.deepEqual(db.managementRoles(guild), [role]);
   assert.deepEqual(db.managementRoles('33'), []);
-  for (const [name, options] of privileged) {
+  for (const [name, options] of privileged.filter(([name]) => name !== 'setup')) {
     const response = await service.handle(command(name, options, user([role])), now);
     assert.doesNotMatch(response.data?.content ?? '', /tylko dla administratora/);
     assert.ok(response.type || response.response);
@@ -40,7 +40,12 @@ test('management roles authorize every former admin entry point, recheck compone
   assert.match((await service.handle(command('setup', [], user([role])), now)).data.content, /administrator/);
   assert.ok((await service.handle(command('ping', [], user([role])), now)).data.embeds);
   db.setManagementRoles(guild, [role]);
-  const panel = await service.handle(click('setup:11:management'), now);
+  // Every /setup screen is for administrators only, also one opened before the change.
+  for (const entry of [command('setup', [], user([role])), command('ping-setup', [], user([role])), command('ping-role-setup', [], user([role])),
+    ...['setup:11:home', 'setup:11:save-management', 'setup:11:save-channel', 'setup:11:save-ascension-pets', 'setup:11:missing', 'orders:11:setup', 'orders:11:target-mode'].map(id => click(id, [role]))]) {
+    assert.match((await service.handle(entry, now)).data.content, /tylko dla administratora serwera/);
+  }
+  const panel = await service.handle(click('setup:11:management', undefined, admin), now);
   assert.equal(panel.data.components[0].components[0].type, 6);
   assert.equal(panel.data.flags, undefined); // Existing private panel is updated in place.
   assert.match((await service.handle(click('setup:11:save-management', [], user([role], '0', '22')), now)).data.content, /innego gracza/);

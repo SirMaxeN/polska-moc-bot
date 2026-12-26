@@ -7,13 +7,15 @@ import { DailyReminders } from './DailyReminders.js';
 import { WarCalendar } from '../domain/WarCalendar.js';
 import { VacationRoles } from './VacationRoles.js';
 import { VacationAnnouncements } from './VacationAnnouncements.js';
+import { ClanPanel } from './ClanPanel.js';
 
 export class WeeklyReminders {
-  constructor(database, { token, request = fetch, logger = console } = {}) {
+  constructor(database, { token, request = fetch, logger = console, links = () => null } = {}) {
     this.database = database;
     this.token = token;
     this.request = request;
     this.logger = logger;
+    this.links = links;
     this.running = false;
     this.vacationRoles = database.vacations && token ? new VacationRoles(database.vacations, token, request, logger) : null;
     this.vacationAnnouncements = database.vacations && token ? new VacationAnnouncements(database.vacations, token, request, logger) : null;
@@ -86,6 +88,8 @@ export class WeeklyReminders {
         }
       }
       await this.vacationAnnouncements?.run(now);
+      const links = this.links();
+      if (links) await ClanPanel.keepLast(this.database, this.token, links, this.request, this.logger);
     } finally { this.running = false; }
   }
 }

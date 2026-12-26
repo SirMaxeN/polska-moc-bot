@@ -15,14 +15,16 @@ const tech = Object.fromEntries(Technology.entries.map(([key, , value]) => [key,
 const player = (id, ascension = []) => ({ user_id: id, name: `Gracz${id}`, skill_tickets: 400, mount_keys: 100, mounts: 2, hammers: 1000, pets: 4, updated_at: '2026-11-03T10:00:00Z', ascension });
 const all = payload => [payload, ...(payload.additionalMessages ?? [])].map(message => JSON.stringify(message.embeds)).join('\n');
 
-test('the start menu button and slash command open the same ascension report', async t => {
+test('the report menu button and slash command open the same ascension report', async t => {
   const db = new Database(':memory:', new WarCalendar());
   t.after(() => db.close());
   const scoring = new ScoringService();
   const commands = new CommandService(db, new ReportService(db.calendar, scoring), scoring);
   const context = { guild_id: '100', member: { user: { id: '20' } } };
   const menu = await commands.handle({ ...context, type: 2, data: { name: 'start' } });
-  const button = menu.data.components.flatMap(row => row.components).find(item => item.label === 'Ranking wzniesień');
+  const reports = menu.data.components.flatMap(row => row.components).find(item => item.label === 'Raporty');
+  const list = await commands.handle({ ...context, type: 3, data: { custom_id: reports.custom_id } });
+  const button = list.data.components.flatMap(row => row.components).find(item => item.label === 'Ranking wzniesień');
   assert.ok(button);
   const slash = await commands.handle({ ...context, type: 2, data: { name: 'report', options: [{ name: 'ascensions' }] } });
   assert.deepEqual(await commands.handle({ ...context, type: 3, data: { custom_id: button.custom_id } }), slash);

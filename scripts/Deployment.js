@@ -1,7 +1,8 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync, copyFileSync, lstatSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync, copyFileSync, lstatSync, statSync } from 'node:fs';
 import { resolve, join, dirname, relative, sep, basename } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { Activities } from '../src/http/Activities.js';
 import { seasonalReasonBanners, seasonalVacationBanners, themedVacationBanners } from '../src/discord/VacationBanners.js';
 
 export class Deployment {
@@ -17,10 +18,12 @@ export class Deployment {
   };
   static runtimeFiles = ['app.js', 'startup.cjs', 'bootstrap.cjs', 'package.json', 'config/initial-tech.json',
     'scripts/maintenance.js', 'scripts/WorkerRestart.js', 'scripts/register.js', 'assets/bot-banner.png', 'assets/vacation-panel.png',
-    'assets/recruiting-panel.png', 'assets/game-digits.txt', 'assets/report-fonts/LiberationSans-Regular.ttf',
+    'assets/recruiting-panel.png', 'assets/reports-panel.png', 'assets/data-panel.png', 'assets/management-panel.png', 'assets/game-digits.txt', 'assets/report-fonts/LiberationSans-Regular.ttf',
     'assets/report-fonts/LiberationSans-Bold.ttf', 'assets/report-fonts/LICENSE_LIBERATION',
     'node_modules/@resvg/resvg-wasm/index.mjs', 'node_modules/@resvg/resvg-wasm/index_bg.wasm',
     'node_modules/@resvg/resvg-wasm/package.json',
+    ...Activities.icons.map(icon => `assets/game-icons/${icon}.png`),
+    ...Activities.names.flatMap(name => ['index.html', 'app.js', 'styles.css'].map(file => `dist/activities/${name}/${file}`)),
     ...Object.keys(Deployment.ocrFiles),
     ...[...Object.values(seasonalVacationBanners).flat(), ...seasonalReasonBanners, ...Array.from(themedVacationBanners.values(), item => item.banner)]
       .map(name => `assets/vacation/${name}`)];
@@ -34,6 +37,8 @@ export class Deployment {
     this.preview = options.preview ?? false;
     this.prepareOnly = options.prepareOnly ?? false;
     this.skipRegister = options.skipRegister ?? false;
+    this.full = options.full ?? false;
+    this.baseline = null;
     this.quote(this.root);
     this.quote(this.session);
     if (this.session.includes('://')) throw new Error('Use a saved WinSCP session name, never a URL containing credentials.');
@@ -62,6 +67,32 @@ export class Deployment {
     return result;
   }
 
+  /**
+   * The verified release that the server runs now, so only differences are sent. Null means a full upload: another
+   * server, an unknown or unverified release, or a later upload that never finished and may have left mixed files.
+   */
+  async findBaseline() {
+    if (this.full || this.session !== Deployment.session) return null;
+    let name;
+    try {
+      const response = await fetch(Deployment.healthUrl, { signal: AbortSignal.timeout(10000), cache: 'no-store', redirect: 'error' });
+      name = (await response.json()).release;
+    } catch { return null; }
+    if (!/^release-[a-zA-Z0-9]+$/.test(name ?? '')) return null;
+    const directory = join(this.root, 'deployment');
+    try {
+      if (JSON.parse(readFileSync(join(directory, name, 'result.json'), 'utf8')).status !== 'ok') return null;
+      const verified = statSync(join(directory, name, 'result.json')).mtimeMs;
+      const unfinished = readdirSync(directory).some(other => {
+        const started = join(directory, other, 'transfer-started');
+        return other !== name && existsSync(started) && !existsSync(join(directory, other, 'result.json')) && statSync(started).mtimeMs > verified;
+      });
+      if (unfinished) return null;
+      const files = JSON.parse(readFileSync(join(directory, name, 'manifest.json'), 'utf8'));
+      return { name, files: new Map(files.map(({ path, sha256 }) => [path, sha256])) };
+    } catch { return null; }
+  }
+
   prepare() {
     const deploymentDirectory = join(this.root, 'deployment');
     mkdirSync(deploymentDirectory, { recursive: true });
@@ -85,6 +116,14 @@ export class Deployment {
     writeFileSync(join(this.stage, 'config/release.json'), releaseData);
     manifest.push({ path: 'config/release.json', sha256: createHash('sha256').update(releaseData).digest('hex') });
     writeFileSync(join(this.release, 'manifest.json'), JSON.stringify(manifest, null, 2));
+    this.changed = manifest.filter(({ path, sha256 }) => this.baseline?.files.get(path) !== sha256).map(({ path }) => path);
+    if (this.baseline) {
+      this.upload = join(this.release, 'upload');
+      for (const path of this.changed) {
+        mkdirSync(dirname(join(this.upload, path)), { recursive: true });
+        copyFileSync(join(this.stage, path), join(this.upload, path));
+      }
+    }
     this.marker = join(this.release, 'restart.txt');
     writeFileSync(this.marker, new Date().toISOString());
     this.reloadRequest = join(this.release, 'reload-request.json');
@@ -92,6 +131,8 @@ export class Deployment {
     this.script = join(this.release, 'winscp.txt');
     writeFileSync(this.script, '\ufeff' + this.commands().join('\r\n') + '\r\n');
     console.log(`Prepared ${manifest.length} runtime files: ${relative(this.root, this.release)}`);
+    if (this.baseline) console.log(`Sending ${this.changed.length} new or changed files; the rest is already on the server (${this.baseline.name}).`);
+    else if (!this.preview && !this.prepareOnly) console.log('Sending every file: no verified release to compare with.');
     return manifest;
   }
 
@@ -100,7 +141,14 @@ export class Deployment {
     const commands = ['option batch abort', 'option confirm off', 'option failonnomatch on', 'option reconnecttime 30',
       `open ${q(this.session)} -explicit -timeout=30`, `cd ${q(Deployment.remoteRoot)}`,
       'stat startup.cjs', 'stat package.json'];
-    if (!this.preview) {
+    if (this.baseline && !this.preview) {
+      // Only files about to be overwritten need a copy; the others are in the baseline release.
+      for (const path of this.changed.filter(path => this.baseline.files.has(path))) {
+        const copy = join(this.backup, path);
+        mkdirSync(dirname(copy), { recursive: true });
+        commands.push(`get -transfer=binary ${q(`${Deployment.remoteRoot}/${path}`)} ${q(copy)}`);
+      }
+    } else if (!this.preview) {
       for (const file of ['app.js', 'startup.cjs', 'package.json']) {
         commands.push(`get -transfer=binary ${q(`${Deployment.remoteRoot}/${file}`)} ${q(join(this.backup, file))}`);
       }
@@ -112,8 +160,8 @@ export class Deployment {
     if (this.preview) {
       commands.push(`synchronize remote -preview -mirror -criteria=time,size ${q(this.stage)} ${q(Deployment.remoteRoot)}`);
     } else {
-      // Upload every approved file, including same-size edits; put recurses into staged directories.
-      commands.push(`put -transfer=binary -nopreservetime -nopermissions -resumesupport=off ${q(join(this.stage, '*'))} ${q(Deployment.remoteRoot + '/')}`);
+      // The hashes decided what to send, so same-size edits are included; put recurses into staged directories.
+      commands.push(`put -transfer=binary -nopreservetime -nopermissions -resumesupport=off ${q(join(this.baseline ? this.upload : this.stage, '*'))} ${q(Deployment.remoteRoot + '/')}`);
     }
     if (!this.preview) commands.push(`put -transfer=binary -nopreservetime -resumesupport=off ${q(this.marker)} ${q(`${Deployment.remoteRoot}/tmp/restart.txt`)}`);
     if (!this.preview) commands.push(`put -transfer=binary -nopreservetime -resumesupport=off ${q(this.reloadRequest)} ${q(`${Deployment.remoteRoot}/tmp/reload-request.json`)}`);
@@ -123,6 +171,7 @@ export class Deployment {
   transfer() {
     if (!this.winScp || !existsSync(this.winScp)) throw new Error('WinSCP.com not found. Install WinSCP or pass --winscp=PATH.');
     console.log(this.preview ? 'Checking transfer plan (read-only)...' : 'Backing up server code locally, uploading runtime files and requesting restart...');
+    if (!this.preview) writeFileSync(join(this.release, 'transfer-started'), new Date().toISOString());
     // A BOM script avoids Windows command-line quoting problems. No passwords/logs are exported.
     const result = spawnSync(this.winScp, ['/nointeractiveinput', `/script=${this.script}`], {
       cwd: this.root, stdio: 'inherit', windowsHide: true,
@@ -147,8 +196,15 @@ export class Deployment {
     throw new Error(`Health/release verification failed: the new worker may need a restart in the hosting panel. Previous code is in ${this.backup}. Database files were never transferred. No automatic database rollback was attempted.`);
   }
 
+  saveResult(commandRegistration) {
+    writeFileSync(join(this.release, 'result.json'), JSON.stringify({ status: 'ok', deployedAt: new Date().toISOString(),
+      endpoint: Deployment.healthUrl, commandRegistration }, null, 2));
+  }
+
   async run() {
+    this.runNode(['scripts/build-activities.js'], 'Building activities');
     this.runNode(['--test'], 'Running tests');
+    if (!this.preview && !this.prepareOnly) this.baseline = await this.findBaseline();
     this.prepare();
     if (this.prepareOnly) { console.log('Preparation complete. No server connection or remote changes.'); return; }
     if (!this.preview && this.session === Deployment.session) {
@@ -161,11 +217,12 @@ export class Deployment {
     // Passenger checks restart.txt on requests; this is an application-only restart.
     await new Promise(done => setTimeout(done, 11000));
     await this.verifyHealth();
+    // The code is verified here; a later command registration failure must not hide that from the next deployment.
+    this.saveResult(false);
     if (!this.skipRegister) {
       this.runNode(['--env-file-if-exists=.env', 'scripts/register.js'], 'Updating Discord slash commands (code is already deployed)');
     }
-    writeFileSync(join(this.release, 'result.json'), JSON.stringify({ status: 'ok', deployedAt: new Date().toISOString(),
-      endpoint: Deployment.healthUrl, commandRegistration: !this.skipRegister }, null, 2));
+    this.saveResult(!this.skipRegister);
     console.log('Deployment complete. No release ZIP, database or token was uploaded.');
   }
 }

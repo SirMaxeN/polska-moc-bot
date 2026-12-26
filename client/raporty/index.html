@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Raporty</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="status" role="status">Łączę z Discordem…</div>
+  <div class="app">
+    <header><h1>Raporty klanu</h1><select id="table" class="btn" aria-label="Lista" hidden></select><span class="muted week" id="week"></span><button type="button" class="btn" id="publish" data-pub="start" hidden>Publikuj</button><button type="button" class="btn helpbtn" data-help aria-label="Pomoc do tego ekranu">? <span class="long">Pomoc</span></button></header>
+    <nav id="tabs" role="tablist" aria-label="Raporty"></nav>
+    <main id="view"></main>
+    <div id="pickbar" class="pubbar" hidden></div>
+  </div>
+  <dialog id="card" aria-label="Szczegóły"></dialog>
+  <div id="tip" role="tooltip" hidden></div>
+  <div id="toast" class="toast" role="status" hidden></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

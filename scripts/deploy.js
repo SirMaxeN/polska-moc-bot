@@ -7,6 +7,7 @@ try {
     if (arg === '--prepare-only') options.prepareOnly = true;
     else if (arg === '--preview') options.preview = true;
     else if (arg === '--skip-register') options.skipRegister = true;
+    else if (arg === '--full') options.full = true;
     else if (arg.startsWith('--session=')) options.session = arg.slice('--session='.length);
     else if (arg.startsWith('--winscp=')) options.winScp = arg.slice('--winscp='.length);
     else throw new Error(`Unknown deployment option: ${arg}`);

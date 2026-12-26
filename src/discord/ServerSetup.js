@@ -1,3 +1,4 @@
+import { ClanPanel } from './ClanPanel.js';
 import { Navigation } from './Navigation.js';
 import { DailyReminders } from './DailyReminders.js';
 import { WeeklyReminders } from './WeeklyReminders.js';
@@ -9,10 +10,16 @@ const ResourceLabels = { hammers: 'młotki', pets: 'zwierzaki/jajka', mount_keys
 export class ServerSetup {
   static managementPanel(userId, guildId, database, notice = '') {
     const saved = database.managementRoles(guildId);
-    return { content: `${notice ? `${notice}\n\n` : ''}**👑 Dostęp zarządu**\nWybierz role uprawnione do /hello, /setup, /delete, zmian i resetu techu oraz /season reset. Administrator zawsze ma dostęp. Wyczyszczenie wyboru pozostawia dostęp tylko administratorom.\nDostęp do /ping ustawiasz osobno.`,
+    return { content: `${notice ? `${notice}\n\n` : ''}**👑 Dostęp zarządu**\nWybierz role uprawnione do /hello, /delete, zmian i resetu techu oraz /season reset. Administrator zawsze ma dostęp, a /setup zmienia tylko on. Wyczyszczenie wyboru pozostawia dostęp tylko administratorom.\nDostęp do /ping ustawiasz osobno.`,
       embeds: [], components: [{ type: 1, components: [{ type: 6, custom_id: `setup:${userId}:save-management`, min_values: 0, max_values: 10,
         placeholder: 'Role zarządu', ...(saved.length ? { default_values: saved.map(id => ({ id, type: 'role' })) } : {}),
       }] }, this.back(userId)] };
+  }
+  /** The vacation role is added and removed by the bot, so it must be an ordinary role without power over the server. */
+  static requireVacationRole(role, id, guildId) {
+    if (id === guildId || role?.id !== id || role.managed || !/^\d+$/.test(role.permissions ?? '') || (BigInt(role.permissions) & 8n) !== 0n) {
+      throw new UserInputError('Wybierz osobną rolę urlopową bez uprawnienia Administrator.');
+    }
   }
   static participationPanel(userId, guildId, database, notice = '') {
     const saved = database.participationRoles(guildId);
@@ -51,7 +58,7 @@ export class ServerSetup {
     const remaining = [days ? `${days} dni` : '', hours ? `${hours} godz.` : '', minutes % 60 ? `${minutes % 60} min` : ''].filter(Boolean).join(' ');
     const format = value => new Intl.DateTimeFormat('pl-PL', { timeZone: 'Europe/Warsaw', dateStyle: 'short', timeStyle: 'short' }).format(new Date(value));
     const last = database.lastReminder(guildId);
-    return { content: '**⚙️ Ustawienia serwera**\nDostępne dla administratorów i wskazanych ról zarządu.\n\n'
+    return { content: '**⚙️ Ustawienia serwera**\nDostępne tylko dla administratorów serwera.\n\n'
       + `**👑 Role zarządu:** ${database.managementRoles(guildId).length ? database.managementRoles(guildId).map(id => `<@&${id}>`).join(', ') : 'tylko administratorzy'}\n\n`
       + `**👥 Role uczestników:** ${database.participationRoles(guildId).map(id => `<@&${id}>`).join(', ') || 'listy wyłączone'}\n\n`
       + `**${Ascension.emoji} Wzniesienia:** ${Object.entries(Ascension.types).map(([type, item]) => `${item.label}: ${database.ascensionRoles(guildId)[type]?.map(id => `<@&${id}>`).join(', ') || 'po nazwie roli'}`).join(' · ')}\n\n`
@@ -65,6 +72,10 @@ export class ServerSetup {
       + '-# Czas polski. Odliczanie jest aktualne na moment otwarcia panelu.\n\n'
       + `**⚒️ Kanał Kuźni:** ${forgeChannel ? `<#${forgeChannel}>` : 'wyłączony'}
 `
+      + Object.entries(ClanPanel.kinds).map(([kind, { name, emoji }]) => {
+        const id = database.clanPanel(guildId, kind)?.channelId;
+        return `**${emoji} ${name}:** ${id ? `<#${id}>` : 'nie wybrano'}\n`;
+      }).join('')
       + `**📱 Kanał kontroli:** ${controlChannel ? `<#${controlChannel}>` : 'nie wybrano'}\n`
       + `**🛡️ Dostęp do /ping:** ${roles.length ? roles.map(id => `<@&${id}>`).join(', ') : 'brak uprawnionych ról'}\n`
       + `**📣 Odbiorca pingów:** ${orders.targetLabel(guildId)}\n`
@@ -82,7 +93,8 @@ export class ServerSetup {
       { type: 2, style: 2, label: 'Mistrz Kuźni', emoji: { name: '👑' }, custom_id: `setup:${userId}:forge-champion` },
       { type: 2, style: 2, label: 'Rola urlopowa', emoji: { name: '🏖️' }, custom_id: `setup:${userId}:vacation-role` },
       { type: 2, style: 2, label: 'Kanał kontroli', emoji: { name: '📱' }, custom_id: `setup:${userId}:control-channel` },
-    ] }] };
+    ] }, { type: 1, components: Object.entries(ClanPanel.kinds).map(([kind, { name, emoji }]) =>
+      ({ type: 2, style: 2, label: name, emoji: { name: emoji }, custom_id: `setup:${userId}:panel-${kind}` })) }] };
   }
 
   static forgeChampionPanel(userId, guildId, database, now, notice = '') {
@@ -119,6 +131,23 @@ export class ServerSetup {
         channel_types: [0, 5], min_values: 0, max_values: 1, placeholder: 'Wybierz kanał Kuźni',
         ...(channel ? { default_values: [{ id: channel, type: 'channel' }] } : {}),
       }] }, this.back(userId)] };
+  }
+
+  static clanPanel(userId, guildId, database, kind, notice = '') {
+    const { name, emoji, setup } = ClanPanel.kinds[kind];
+    const channel = database.clanPanel(guildId, kind)?.channelId;
+    return { content: `${notice ? `${notice}\n\n` : ''}**${emoji} ${name}**\nAktualnie: ${channel ? `<#${channel}>` : 'nie wybrano'}.\n`
+      + `Po wybraniu kanału bot od razu opublikuje na nim ${setup}. Post widzą wszyscy na tym kanale. `
+      + 'Gdy ktoś napisze pod nim, bot w około minutę przeniesie go na sam dół, bez powiadomień.\n'
+      + 'Zmiana kanału przenosi post, a wyczyszczenie wyboru go usuwa.\n'
+      + 'Bot potrzebuje uprawnień do wyświetlania kanału, wysyłania wiadomości i osadzania linków.',
+    embeds: [], components: [{ type: 1, components: [{ type: 8, custom_id: `setup:${userId}:save-panel-${kind}`,
+      channel_types: [0, 5], min_values: 0, max_values: 1, placeholder: 'Wybierz kanał',
+      ...(channel ? { default_values: [{ id: channel, type: 'channel' }] } : {}),
+    }] }, { type: 1, components: [
+      ...(channel ? [{ type: 2, style: 1, label: 'Opublikuj ponownie', emoji: { name: '🔄' }, custom_id: `setup:${userId}:repost-panel-${kind}` }] : []),
+      ...this.back(userId).components,
+    ] }] };
   }
 
   static controlChannelPanel(userId, guildId, database, notice = '') {

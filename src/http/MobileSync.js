@@ -301,7 +301,9 @@ export class MobileSync {
         if((match[1]==='war-list'||match[1]==='war-test')&&!device.manager)throw new MobileError(403,'Listę wojenną może robić tylko zarząd klanu.');
         try {result=match[1]==='war-status'?{...this.warLists.status(device),...this.clanRankings.status(device.guild_id)}:this.warLists.save(device,body,match[1]==='war-test'||(match[1]==='war-brawl'&&body.test_mode===true),match[1]==='war-brawl');}catch(e){throw new MobileError(409,e.message);}
         // Only the first locked Sunday list (enemy tech scanned) is announced; previews and retries are silent.
-        if(match[1]==='war-list'&&result.created){const {created,...reply}=result;result=reply;void this.announcer?.send(device.guild_id,result.war_day,null,this.listMessages(device.guild_id));}
+        // A draft waits for management in the reports, so nothing is announced yet.
+        if(result.draft){const {draft,created,...reply}=result;result=reply;}
+        else if(match[1]==='war-list'&&result.created){const {created,...reply}=result;result=reply;void this.announcer?.send(device.guild_id,result.war_day,null,this.listMessages(device.guild_id));}
         else if(match[1]==='war-list'&&result.updated){if(body.notify!==false)void this.announcer?.send(device.guild_id,result.war_day,body.request_id,this.listMessages(device.guild_id));}
         else if(result.created){const {created,...reply}=result;result=reply;}}
       else if(match[1]==='learning') {this.authenticate(request.headers.authorization);result=this.learning.sync(body);}

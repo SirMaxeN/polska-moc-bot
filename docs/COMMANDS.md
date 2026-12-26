@@ -58,7 +58,7 @@ Equivalent resource values: 9550, 9.55, 9,55, 9.55k and 9,55k. A comma or dot im
 
 Change the desired fields and submit the form. Blank fields preserve saved values; enter 0 to clear a resource. All fields are validated before writing. After spending resources, enter the remaining amounts. No automatic resource deduction is performed.
 
-`/help` explains /start as the main command, direct resource entry, separate costs and the four reports.
+`/help` first explains the switched-on Activities (the management ones only to management) and then the commands: /start, direct resource entry, separate costs and the reports. With Raporty on, `/start` has no "Pokaż tech" button, because the reports show the clan technology; `/tech show` still works.
 
 ## Reports
 
@@ -164,7 +164,7 @@ All four reports flag the currently active final scoring day with a last-chance 
 Last-chance warnings use only the short exclamation line, directly below the day's total (or the member total in detailed reports), before timestamps and action breakdowns. No explanatory sentence follows the warning.
 
 ## Management role access
-/setup → Role zarządu selects up to ten roles for all formerly administrator-only bot actions: hello, setup (including access configuration), delete, tech update/reset and season reset. Discord Administrator always passes this management guard. An empty selection permits administrators only. The guild-scoped management_settings table persists separately from ping settings and resource/season resets. The selected roles grant bot capabilities only, not Discord permissions. Every command, component and modal checks the current signed interaction member roles against current saved configuration; panel ownership checks remain in place. Season reset still requires BYEBYESEASON, case-insensitively.
+/setup is for server administrators only. /setup → Role zarządu selects up to ten roles for all formerly administrator-only bot actions: hello, delete, tech update/reset and season reset. Discord Administrator always passes this management guard. An empty selection permits administrators only. The guild-scoped management_settings table persists separately from ping settings and resource/season resets. The selected roles grant bot capabilities only, not Discord permissions. Every command, component and modal checks the current signed interaction member roles against current saved configuration; panel ownership checks remain in place. Season reset still requires BYEBYESEASON, case-insensitively.
 Ping authorization is unchanged and independent: its configured role list remains required, without an administrator bypass. Existing descriptions may still say admin only by user preference; season reset now includes that suffix explicitly. Formerly restricted root commands are registered with default_member_permissions=null so Discord does not block selected non-admin roles before the handler runs. Ordinary members may see a command suggestion but the server-side management guard refuses execution. No production roles are selected automatically.
 
 ## Arithmetic input

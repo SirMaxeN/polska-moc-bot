@@ -1,0 +1,22 @@
+@import "../shared/base.css";
+@import "../shared/help.css";
+.app{max-width:60rem;margin:auto;padding-bottom:calc(2rem + env(safe-area-inset-bottom))}
+header{display:flex;align-items:center;gap:1rem;padding:1rem 1rem .4rem}h1{font-size:1.4rem;flex:1}
+nav{display:flex;flex-wrap:wrap;gap:.4rem;padding:.5rem 1rem .8rem;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:4}
+nav button{background:var(--surface);border:1px solid var(--line);border-radius:7px;min-height:44px;padding:.4rem .85rem}nav [aria-selected=true]{background:var(--text);color:var(--bg);font-weight:650}
+main{padding:1rem;display:grid;gap:1.6rem}main h2{font-size:1.12rem;margin-bottom:.2rem}main h2+p{font-size:.9rem;margin-bottom:.7rem}
+.item{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.2rem 1rem;align-items:center;padding:.75rem 0;border-bottom:1px solid #29292d}.item>*{min-width:0;overflow-wrap:anywhere}
+.item b{display:block}.item small{color:var(--muted);font-size:.86rem;display:block}.item .now{margin-top:.25rem}.item .off{color:#ffc65c}.item .btn{min-height:44px}
+.list{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(13rem,1fr));gap:.35rem}.list li{background:var(--surface);border-radius:7px;padding:.5rem .75rem;overflow-wrap:anywhere}
+.facts{display:flex;flex-wrap:wrap;gap:.5rem 2.4rem}.facts b{display:block;font-size:1.6rem;line-height:1.2}
+.orders{display:grid;grid-template-columns:repeat(auto-fill,minmax(16rem,1fr));gap:.5rem}.orders button{text-align:left;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:.7rem .85rem;min-height:60px}.orders button:hover{background:var(--raised)}.orders small{display:block;color:var(--muted)}.orders button:disabled{opacity:.55;cursor:default}
+.tech{display:grid;grid-template-columns:repeat(auto-fit,minmax(19rem,1fr));gap:0 2rem}.step{display:flex;align-items:center;gap:.4rem}.step .btn{width:44px;padding:0;font-size:1.2rem}.step b{min-width:3.6rem;text-align:center}
+.pick{display:grid;gap:.3rem;max-height:46dvh;overflow:auto;overscroll-behavior:contain;margin:.7rem 0}.pick label{display:flex;gap:.7rem;align-items:center;min-height:46px;padding:.35rem .7rem;border-radius:7px;background:var(--bg);cursor:pointer;overflow-wrap:anywhere}.pick label:has(:checked){box-shadow:inset 0 0 0 2px var(--text)}
+.pick input{width:20px;height:20px;flex:none;accent-color:var(--red)}.pick small{color:var(--muted);display:block}.pick .warn{color:#ffc65c}.dot{width:12px;height:12px;border-radius:50%;flex:none;background:var(--c,#99aab5)}
+input[type=search],input[type=text]{width:100%;min-height:46px;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:.4rem .75rem;font-size:16px}
+#box{border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--text);width:min(34rem,calc(100% - 1.2rem));max-height:92dvh;padding:1.1rem;overflow:auto}#box::backdrop{background:#000a}#box h2{font-size:1.15rem;margin-bottom:.4rem}#box p{margin-bottom:.6rem}
+.actions{display:flex;flex-wrap:wrap;gap:.5rem;justify-content:flex-end}.actions .btn{min-height:46px}.players{display:grid;grid-template-columns:repeat(auto-fill,minmax(16rem,1fr));gap:.35rem;margin:.7rem 0}.players label{display:flex;gap:.7rem;align-items:center;background:var(--surface);border-radius:7px;padding:.45rem .75rem;min-height:48px;cursor:pointer}.players label>span{min-width:0;overflow-wrap:anywhere}.players small{display:block;color:var(--muted)}.players input{width:20px;height:20px;accent-color:var(--red);flex:none}
+.danger{border-left:4px solid #ff5d68;padding-left:.9rem}.quote{background:var(--bg);border-left:4px solid var(--red);border-radius:4px;padding:.6rem .8rem;margin-bottom:.7rem}
+.hs-frame{border:1px solid var(--line);border-radius:8px;padding:.45rem .7rem}
+@media(max-width:560px){main{padding:.9rem .8rem}header{padding-inline:.8rem}nav{display:grid;grid-template-columns:repeat(3,1fr);padding-inline:.8rem}nav button{padding:.3rem;font-size:.88rem}.actions .btn{flex:1}.item{gap:.2rem .6rem}.tech{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:350px){nav{grid-template-columns:repeat(2,1fr)}.step .btn{width:40px}.step b{min-width:3rem}}
