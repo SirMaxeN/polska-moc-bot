@@ -80,7 +80,9 @@ An alert is a hint, not proof: a typing mistake looks the same as a loss. Marks,
 
 ## Sending a list to a channel
 
-"Publikuj" on a list or on the suspects turns on row picking; with nothing picked the list on screen is sent, with its filter, sorting and visible columns. The list goes out as pictures of the table (`src/discord/ListImage.js`, 17 rows each, the filter and sorting named on top); the dialog draws its preview with the same code. Without the right to attach files it goes out as text. The page sends the texts of the rows; the server checks the management role, limits and escapes the texts, disables all mentions and accepts only channels of the clan server where the bot may write. Decorated letters in names become plain ones, because the bundled font has no others. The channel list says who sees each channel, and management notes are never sent.
+"Publikuj" on a list or on the suspects turns on row picking; with nothing picked the list on screen is sent, with its filter, sorting and visible columns. The list goes out as pictures of the table (`src/discord/ListImage.js`, 17 rows each, the filter and sorting named on top); the dialog draws its preview with the same code. Without the right to attach files it goes out as text. The page sends the texts of the rows; the server checks the management role, limits and escapes the texts, disables all mentions and accepts only channels of the clan server where the bot may write. Decorated letters in names become plain ones, because the bundled font has no others. The channel list says who sees each channel, and management notes are never sent. The dialog starts with the visible columns; each can be added or left out for that one message, and the player always stays.
+
+The "Kolumny" button hides columns and shows "5/8" while some are hidden. The choice is kept in the browser storage of the device, separately for every list.
 
 ## Screen sizes
 

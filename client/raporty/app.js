@@ -37,7 +37,36 @@ const extras = { technologia: 'Technologia klanu', czat: 'Aktywność na czacie'
 const isTable = () => !!tables[state.tab] || state.tab === 'dodatkowe';
 const listOf = t => t.src?.() ?? players;
 const current = () => state.tab === 'dodatkowe' ? chatTable : state.tab === 'wzniesienia' && state.asc !== 'all' ? ascTables[state.asc] : tables[state.tab];
-for (const t of [...Object.values(tables), ...Object.values(ascTables), chatTable]) t.hidden = new Set(t.cols.filter(c => c.off).map(c => c.key));
+// Hidden columns are remembered on this device, separately for every list.
+const columnMemory = 'raporty-kolumny';
+let remembered = {};
+try { remembered = JSON.parse(localStorage.getItem(columnMemory)) ?? {}; } catch { /* a private window starts with the usual columns */ }
+for (const [id, t] of [...Object.entries(tables), ...Object.entries(ascTables).map(([type, t]) => [`wzniesienia-${type}`, t]), ['czat', chatTable]]) {
+  t.id = id;
+  t.hidden = new Set(t.cols.filter(c => Array.isArray(remembered[id]) ? remembered[id].includes(c.key) : c.off).map(c => c.key));
+}
+function hideColumns(t, hidden) {
+  t.hidden = hidden;
+  remembered[t.id] = [...hidden];
+  try { localStorage.setItem(columnMemory, JSON.stringify(remembered)); } catch { /* stays until the window is closed */ }
+  columnButton(t);
+  sheet();
+}
+/** The button says how many columns are visible, so nobody looks for numbers that are only hidden. */
+function columnButton(t) {
+  const button = $('#cols'), all = t.cols.length, shown = all - t.hidden.size;
+  button.innerHTML = `Kolumny${t.hidden.size ? ` <span class="count">${shown}/${all}</span>` : ''}`;
+  button.setAttribute('aria-label', `Kolumny, widoczne ${shown} z ${all}`);
+  const every = $('#allcols');
+  if (every) every.disabled = !t.hidden.size;
+}
+function columnMenu(open) {
+  const button = $('#cols'), t = current(), menu = button.nextElementSibling;
+  menu.hidden = !open;
+  button.setAttribute('aria-expanded', open);
+  if (!open) return;
+  menu.innerHTML = `<b>Pokaż kolumny</b>${t.cols.map(c => `<label><input type="checkbox" data-col="${c.key}" ${t.hidden.has(c.key) ? '' : 'checked'}>${c.label}${t.sort[0] === c.key ? ' <span class="muted">(sortowanie)</span>' : ''}</label>`).join('')}<button type="button" class="btn" id="allcols" ${t.hidden.size ? '' : 'disabled'}>Pokaż wszystkie</button><hr><label><input type="checkbox" id="heat" ${state.heat ? 'checked' : ''}>Kolory w komórkach</label><button type="button" class="btn" id="copy">Kopiuj do Excela</button>`;
+}
 const state = { tab: 'pulpit', q: '', filter: 'all', heat: true, day: 0, asc: 'all', extra: 'technologia' };
 
 let lastTable = 'zasoby';
@@ -54,16 +83,16 @@ function tabs() {
 /** What the publish dialog may send: everything in this tab, and the part on screen now. */
 function source() {
   if (state.tab === 'podejrzani') return suspectSource();
-  const t = current(), cols = t.cols.filter(c => !t.hidden.has(c.key)), shade = shading(t, cols), flagged = state.filter === 'flag', sorted = key => t.sort[0] === key ? t.sort[1] : 0;
+  const t = current(), { cols } = t, shade = shading(t, cols), flagged = state.filter === 'flag', sorted = key => t.sort[0] === key ? t.sort[1] : 0;
   const number = v => v >= 1e6 ? short(v) : fmt(v);
   const item = p => ({ key: `p:${p.id}`, p, cells: [p.name, ...cols.map(c => c.get(p) == null ? '–' : (c.sum || c.key === 'best' ? number(c.get(p)) : c.show(c.get(p))) + (c.note?.(p) ?? ''))], shades: [0, ...cols.map(c => shade(c, c.get(p)))] });
-  const filters = { today: 'zaktualizowali dziś', stale: 'czekają na aktualizację', asc: 'ze wzniesieniem' }, by = cols.find(c => c.key === t.sort[0])?.label ?? (t.sort[0] === 'name' ? 'Gracz' : t.cols.find(c => c.key === t.sort[0])?.label);
+  const filters = { today: 'zaktualizowali dziś', stale: 'czekają na aktualizację', asc: 'ze wzniesieniem' }, by = cols.find(c => c.key === t.sort[0])?.label ?? 'Gracz';
   return { title: t === tables[state.tab] || t === chatTable ? t.label : `Wzniesienia, ${t.label.toLocaleLowerCase('pl')}`, secret: flagged, shaded: state.heat,
-    columns: [{ label: 'Gracz', sort: sorted('name') }, ...cols.map(c => ({ label: c.label, color: c.color, sort: sorted(c.key) }))], all: rows(t, true).map(item), current: rows(t).map(item),
+    columns: [{ label: 'Gracz', sort: sorted('name') }, ...cols.map(c => ({ label: c.label, color: c.color, sort: sorted(c.key), off: t.hidden.has(c.key) }))], all: rows(t, true).map(item), current: rows(t).map(item),
     // The filter of marked players is never named: the list may go to a channel the whole clan reads.
     note: picked => [`Stan z: ${when(new Date())}`, `sortowanie: ${by}, ${t.sort[1] > 0 ? 'rosnąco' : 'malejąco'}`, ...(picked ? ['wybrani gracze'] : [filters[state.filter] && `filtr: ${filters[state.filter]}`, state.q.trim() && `szukane: ${state.q.trim()}`])].filter(Boolean).join(' · '),
     foot: list => cols.some(c => c.sum) && list.length > 1 ? [`Suma (${list.length})`, ...cols.map(c => c.sum ? number(list.reduce((sum, { p }) => sum + (c.get(p) ?? 0), 0)) : '')] : null,
-    about: 'Kolumny, filtr i kolejność są jak w tabeli. Kolumny ukryjesz przyciskiem „Widok”.' };
+    about: 'Filtr i kolejność są jak w tabeli.' };
 }
 /** How strongly a cell is coloured, in percent of the column colour. */
 function shading(t, cols) {
@@ -98,7 +127,8 @@ function tableView() {
   const choice = (key, label, color, list, points) => `<button data-asc="${key}" aria-pressed="${state.asc === key}" style="--c:var(--${color})"><b>${label}</b><span class="num">${list} graczy${points ? ` · ${short(points)} pkt` : ''}</span></button>`;
   const picker = state.tab !== 'wzniesienia' ? '' : grouped.matches ? `<div class="pickone"><select id="asc" class="btn" aria-label="Rodzaj wzniesienia"><option value="all">Wszystkie wzniesienia, ${players.filter(p => p.ascension.length).length} graczy</option>${Object.entries(ascensionTypes).map(([type, a]) => `<option value="${type}" ${state.asc === type ? 'selected' : ''}>${a.label}, ${has(type).length} graczy, ${short(has(type).reduce((s, p) => s + p.asc[type].best.total, 0))} pkt</option>`).join('')}</select></div>` : `<div class="picker" aria-label="Rodzaj wzniesienia">${choice('all', 'Wszystkie', 'text', players.filter(p => p.ascension.length).length)}${Object.entries(ascensionTypes).map(([type, a]) => choice(type, a.label, a.color, has(type).length, has(type).reduce((s, p) => s + p.asc[type].best.total, 0))).join('')}</div>`;
   $('#view').innerHTML = `${extraBar()}${picker}${state.tab === 'wzniesienia' && !data.ascensionsKnown ? '<p class="warn empty">Discord nie odpowiada, więc nie wiemy, kto ma rangę wzniesienia.</p>' : ''}${stamp(t)}<div class="tools"><input type="search" id="q" placeholder="Szukaj gracza" aria-label="Szukaj gracza" value="${esc(state.q)}"><select id="filter" class="btn" aria-label="Filtr">${[['all', 'Wszyscy'], ...(t.plain ? [] : [['today', 'Zaktualizowali'], ['stale', 'Czekają']]), ...(t.plain || state.tab === 'wzniesienia' ? [] : [['asc', 'Wzniesienia']]), ...(manager ? [['flag', 'Oznaczeni']] : [])].map(([k, l]) => `<option value="${k}" ${state.filter === k ? 'selected' : ''}>${l}</option>`).join('')}</select><div class="chips">${chip('all', 'Wszyscy')}${t.plain ? '' : chip('today', 'Zaktualizowali dziś') + chip('stale', 'Czekają')}${t.plain || state.tab === 'wzniesienia' ? '' : chip('asc', 'Ze wzniesieniem')}${manager ? chip('flag', '🚩 Oznaczeni') : ''}</div><span class="gap"></span>
-  <div class="cols"><button class="btn" id="cols" aria-expanded="false">Widok</button><div hidden><label><input type="checkbox" id="heat" ${state.heat ? 'checked' : ''}>Kolory w komórkach</label><hr>${t.cols.map(c => `<label><input type="checkbox" data-col="${c.key}" ${t.hidden.has(c.key) ? '' : 'checked'}>${c.label}</label>`).join('')}<hr><button class="btn" id="copy">Kopiuj do Excela</button></div></div></div><div class="sheet" tabindex="0" aria-label="Tabela: ${t.label}"></div>`;
+  <div class="cols"><button type="button" class="btn" id="cols" aria-expanded="false"></button><div hidden></div></div></div><div class="sheet" tabindex="0" aria-label="Tabela: ${t.label}"></div>`;
+  columnButton(t);
   sheet();
 }
 const stamp = t => { const at = t === tables.ranking ? data.ranking?.at : t === chatTable ? data.chat?.at : null; return at ? `<p class="muted stamp">Stan z: ${when(at)}</p>` : ''; };
@@ -160,7 +190,8 @@ document.addEventListener('click', async e => {
   else if (d.player) card(d.player);
   else if (d.sort) { t.sort = t.sort[0] === d.sort ? [d.sort, -t.sort[1]] : [d.sort, d.sort === 'name' || d.sort === 'asc' ? 1 : -1]; sheet(); }
   else if (d.filter) { state.filter = d.filter; tableView(); }
-  else if (el.id === 'cols') { const box = el.nextElementSibling; box.hidden = !box.hidden; el.setAttribute('aria-expanded', !box.hidden); }
+  else if (el.id === 'cols') columnMenu(el.getAttribute('aria-expanded') !== 'true');
+  else if (el.id === 'allcols') { hideColumns(t, new Set()); columnMenu(true); $('#cols').focus(); }
   else if (el.id === 'close') $('#card').close();
   else if (el.id === 'copy') {
     const cols = t.cols.filter(c => !t.hidden.has(c.key)), list = rows(t);
@@ -169,10 +200,13 @@ document.addEventListener('click', async e => {
     toast(await copy(text) ? `Skopiowano wierszy: ${list.length}` : 'Discord nie pozwolił skopiować. Spróbuj na komputerze w przeglądarce.', false);
   }
 });
-document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('td.name')) card(e.target.parentElement.dataset.player); });
+const menuOpen = () => $('#cols')?.getAttribute('aria-expanded') === 'true';
+// Capture: the click may repaint the tools before it gets here.
+document.addEventListener('click', e => { if (menuOpen() && !e.target.closest?.('.cols')) columnMenu(false); }, true);
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && menuOpen()) { columnMenu(false); $('#cols').focus(); } if (e.key === 'Enter' && e.target.matches('td.name')) card(e.target.parentElement.dataset.player); });
 document.addEventListener('input', e => { suspectInput(e); if (e.target.id === 'q') { state.q = e.target.value; sheet(); } });
 for (const m of [phone, grouped]) m.addEventListener('change', render);
-document.addEventListener('change', e => { warChange(e, $('#view')); suspectChange(e, refresh); publishChange(e); if (e.target.id === 'asc') { stopPicking(); state.asc = e.target.value; tabs(); tableView(); $('#asc').focus(); } if (e.target.id === 'table') go(e.target.value); if (e.target.id === 'heat') { state.heat = e.target.checked; sheet(); } if (e.target.id === 'filter') { state.filter = e.target.value; tableView(); } const c = e.target.dataset.col; if (c) { const h = current().hidden; e.target.checked ? h.delete(c) : h.add(c); sheet(); } if (e.target.id === 'other') card(e.target.dataset.id, e.target.value); });
+document.addEventListener('change', e => { warChange(e, $('#view')); suspectChange(e, refresh); publishChange(e); if (e.target.id === 'asc') { stopPicking(); state.asc = e.target.value; tabs(); tableView(); $('#asc').focus(); } if (e.target.id === 'table') go(e.target.value); if (e.target.id === 'heat') { state.heat = e.target.checked; sheet(); } if (e.target.id === 'filter') { state.filter = e.target.value; tableView(); } const c = e.target.dataset.col; if (c) { const hidden = new Set(current().hidden); if (e.target.checked) hidden.delete(c); else hidden.add(c); hideColumns(current(), hidden); } if (e.target.id === 'other') card(e.target.dataset.id, e.target.value); });
 document.addEventListener('pointermove', e => { const el = e.target.closest?.('[data-tip]'), tip = $('#tip'); tip.hidden = !el; if (!el) return; tip.textContent = el.dataset.tip; tip.style.left = `${Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 8)}px`; tip.style.top = `${Math.max(8, Math.min(e.clientY + 14, innerHeight - tip.offsetHeight - 8))}px`; });
 initHelp(() => help(state.tab === 'wojna' ? warScreen() : state.tab === 'dodatkowe' ? state.extra : state.tab, manager));
 
@@ -198,8 +232,8 @@ function repaint(changed) {
   const view = $('#view'), active = document.activeElement, scrolls = [...document.querySelectorAll(boxes)].map(el => [el.scrollLeft, el.scrollTop]);
   const attribute = [...active.attributes].find(({ name }) => name.startsWith('data-'));
   const same = active.id ? `#${active.id}` : active.matches('td.name') ? `[data-player="${CSS.escape(active.parentElement.dataset.player)}"] td.name` : attribute && `${active.localName}[${attribute.name}="${CSS.escape(attribute.value)}"]`;
-  const inTools = view.contains(active) && active.matches('input,select') || $('#cols')?.getAttribute('aria-expanded') === 'true', top = view.scrollTop;
-  // The search field and the open "Widok" menu stay untouched, only the table below them changes.
+  const inTools = view.contains(active) && active.matches('input,select') || menuOpen(), top = view.scrollTop;
+  // The search field and the open column menu stay untouched, only the table below them changes.
   if ($('.sheet') && inTools) { tabs(); sheet(); } else render();
   view.scrollTop = top;
   document.querySelectorAll(boxes).forEach((el, i) => { if (scrolls[i]) [el.scrollLeft, el.scrollTop] = scrolls[i]; });
