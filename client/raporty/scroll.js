@@ -1,5 +1,5 @@
 // Sideways scrolling: fingers use the browser's own; this adds dragging with a mouse and a fade where more is hidden.
-const boxes = '.sheet,.map,.preview,.picker,.chips,nav';
+export const boxes = '.sheet,.map,.preview,.picker,.chips,nav';
 export function hint() { for (const el of document.querySelectorAll(boxes)) el.classList.toggle('morex', el.scrollWidth - el.clientWidth - el.scrollLeft > 2); }
 let drag = null, moved = false;
 addEventListener('pointerdown', e => { moved = false; const el = e.pointerType === 'mouse' && e.button === 0 && e.target.closest?.(boxes); drag = el && el.scrollWidth > el.clientWidth + 2 && !e.target.closest('input,select,textarea') ? { el, x: e.clientX, y: e.clientY, left: el.scrollLeft, top: el.scrollTop } : null; });

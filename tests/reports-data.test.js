@@ -140,6 +140,26 @@ test('flags, dismissed signals and sent lists', async t => {
   for (const wrong of [{ channelId: id(31) }, { channelId: 'x' }, { rows: [] }, { rows: [['za mało']] }, { columns: [] }]) await assert.rejects(boss.post('send', { ...list, ...wrong }), UserInputError);
 });
 
+test('open pages learn about new numbers, marks and lists without asking Discord', async t => {
+  const { state, data, as, lists, war, put, save } = setup(t), boss = as(manager), version = async () => (await as(player).get('version.json')).version;
+  save(player, { hammers: 10 });
+  assert.equal(await version(), (await boss.get('data')).version);
+  const seen = new Set([await version()]);
+  const changes = { cost: () => save(player, { mount_cost: 45 }), resources: () => save(player, { hammers: 11 }), draft: () => put('war_drafts', war()), mark: () => boss.post('flag', { id: player, name: 'Kowal', reason: 'Inne', note: '' }) };
+  for (const [name, change] of Object.entries(changes)) {
+    await change();
+    state.now = new Date(state.now.getTime() + 2500);
+    const next = await version();
+    assert.ok(!seen.has(next), name);
+    seen.add(next);
+    assert.equal((await as(player).get('data')).version, next);
+  }
+  state.now = new Date(state.now.getTime() + 2500);
+  assert.ok(seen.has(await version()));
+  data.membership = async () => assert.fail('asked Discord');
+  assert.match(await version(), /^[\w-]{22}$/);
+});
+
 test('the picture of a list keeps the order, names the sorting and cannot be broken by names', () => {
   const columns = [{ label: 'Gracz' }, { label: 'Razem', color: 'skill', sort: -1 }];
   const rows = Array.from({ length: 50 }, (_, i) => [i ? `Gracz ${i}` : '<script>&𝕯𝖔𝖓🔥', `${50 - i}`]);

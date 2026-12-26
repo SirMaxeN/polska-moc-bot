@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { UserInputError } from '../domain/UserInputError.js';
 import { noEdits, packFights, solveWar, warOutcome } from '../domain/WarEdits.js';
 import { ActivityError } from '../http/ActivityError.js';
@@ -22,12 +23,15 @@ export class ReportsData {
   static reasons = ['Utrata zasobów', 'Podejrzane dane', 'Brak aktywności', 'Inne'];
   bodyLimit = 131072;
   outcomes = new Map();
+  versions = new Map();
 
   constructor(database, { directory, participation, mobile, membership = async () => 'member', clock = () => new Date() }) {
     Object.assign(this, { database, directory, participation, mobile, membership, clock, lists: mobile.warLists, rankings: mobile.clanRankings });
   }
 
   async handle(method, route, session, body, manager) {
+    // Asked every few seconds by every open page, so it needs no answer from Discord. A hash tells nothing about the data.
+    if (method === 'GET' && route === 'version.json') return { version: this.version(session.guildId) };
     const [membership, staff] = await Promise.all([this.membership(session.guildId, session.userId).catch(() => 'unknown'), manager()]);
     if (membership === 'gone') throw new ActivityError(403, 'not-a-member');
     if (method === 'GET') {
@@ -46,9 +50,23 @@ export class ReportsData {
 
   require(staff) { if (!staff) throw new ActivityError(403, 'not-allowed'); }
 
+  /** Changes with everything the reports take from the database; one answer serves all open pages for two seconds. */
+  version(guildId, fresh = false) {
+    const now = this.clock(), known = this.versions.get(guildId);
+    if (!fresh && known && now - known.at >= 0 && now - known.at < 2000) return known.version;
+    const { database } = this, { calendar, reportStore, vacations } = database, cycle = calendar.cycle(now);
+    const parts = [cycle.id, [1, 2, 3, 4, 5, 6].find(day => calendar.status(cycle, day, now) === 'current') ?? 0, database.snapshot(guildId, now), database.clanTech(guildId)?.observed_at,
+      this.rankings.overview(guildId), this.warRows(guildId, true).map(({ id, row, official }) => [id, row.request_id, official?.request_id]),
+      reportStore.flags(guildId), reportStore.cleared(guildId), vacations.away(guildId, calendar.dateKey(now))];
+    const version = createHash('sha256').update(JSON.stringify(parts)).digest('base64url').slice(0, 22);
+    this.versions.set(guildId, { at: now, version });
+    return version;
+  }
+
   async overview(session, staff) {
     const { guildId, name } = session, now = this.clock(), { database } = this, { calendar } = database;
-    const { tech, players } = database.snapshot(guildId, now);
+    // Taken before the numbers: a change in between only makes the page ask once more.
+    const version = this.version(guildId, true), { tech, players } = database.snapshot(guildId, now);
     // The numbers stay readable when Discord does not answer; only names, roles and ascensions are then missing.
     const [members, ascensions, enrollment] = await Promise.all([this.participation.members(guildId).catch(() => null),
       this.participation.ascensions(guildId).catch(() => null), this.participation.enrollment(guildId, players).catch(() => null)]);
@@ -56,7 +74,7 @@ export class ReportsData {
     const missing = enrollment ? this.participation.attendance(enrollment, players, now).missing.map(member => ParticipationReminders.plainName(member)) : [];
     const clanTech = database.clanTech(guildId);
     return {
-      name, manager: staff, now: now.toISOString(), today: [1, 2, 3, 4, 5, 6].find(day => calendar.status(cycle, day, now) === 'current') ?? 0,
+      version, name, manager: staff, now: now.toISOString(), today: [1, 2, 3, 4, 5, 6].find(day => calendar.status(cycle, day, now) === 'current') ?? 0,
       week: { from: cycle.tuesday, to: calendar.shift(cycle.monday, 6) }, tech, members: enrollment?.total ?? null, missing, ascensionsKnown: ascensions !== null,
       players: players.map(player => ({ id: player.user_id, name: player.name, updatedAt: player.updated_at, fresh: player.updated_at >= dayStart,
         ascension: ascensions?.get(player.user_id) ?? [], ...Object.fromEntries(resources.map(field => [field, player[field] ?? null])) })),

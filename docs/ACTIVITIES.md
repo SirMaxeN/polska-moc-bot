@@ -62,6 +62,10 @@ Once `raporty` is configured, a Sunday scan is saved as a draft (`war_drafts`) a
 - A newer scan is a draft again and keeps the choices whose players and rivals are still on the lists.
 - Still to do: the scanner app must say "draft saved" instead of "list published", and the bot does not yet remind management about an unpublished draft.
 
+## Fresh numbers
+
+An open page asks for `api/version.json` every 5 seconds (every 30 after ten idle minutes, never while hidden). It is a hash of everything the reports take from the database, needs no answer from Discord and is shared by all pages for two seconds. When it changes the page reads `data` again and keeps the filter, sorting, picked players, scrolling and focus. It waits while a window is open, a finger is down or somebody is typing. Names and roles from Discord are read again every three minutes.
+
 ## Suspicious changes and marked players
 
 Management sees alerts, marks any player with a reason and an optional note, and dismisses alerts that are fine. `ReportStore` records every changed value in the same transaction as the update and keeps it for 35 days, also across the weekly reset. Recording starts with the deployment; older changes cannot be recovered.
@@ -91,6 +95,7 @@ Every screen of the three Activities has a help button with the same parts: what
 - Touching a field selects its number: digits replace it, `+` and `−` continue from it. "Dalej", Enter and Tab go to the next field; Shift+Tab goes back. The helper buttons are outside the tab order.
 - `✕` empties a field and an empty field keeps the saved value. `0` enters zero; costs have no such button because they must be positive.
 - A red mark means missing, a yellow one means zero. They only remind and never block saving.
+- The open form asks for `api/data.json` every 4 seconds (every 32 after ten idle minutes, never while hidden) and takes over numbers saved elsewhere, usually by the scanner. A field with typed text stays and shows the newer number with "Weź tę liczbę"; saving then asks which one to keep. A save also sends `base`, the numbers the page was showing, and the server answers 409 `changed` instead of overwriting a newer one.
 - Whole eggs (pets) and eggshells (`shells`) are different resources with different icons.
 - The help explains the scoring. Its examples must match `ScoringService`.
 - To confirm on real phones: the save bar stays above the keyboard inside Discord.

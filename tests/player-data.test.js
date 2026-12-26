@@ -46,6 +46,20 @@ test('a page opened before the weekly reset cannot save over the new week', asyn
   assert.equal(data.load(player).values.hammers, null);
 });
 
+test('a scan saved while the form is open is not overwritten without asking', async t => {
+  const { data, database, state } = setup(t);
+  const save = (values, base) => data.save(player, { week: week(data), values, base });
+  await save({ hammers: 1000, gems: 5 }, { hammers: null, gems: null });
+  database.update(player.guildId, player.userId, player.name, { hammers: 1500 }, state.now);
+  assert.equal((await data.handle('GET', 'data.json', player)).values.hammers, 1500);
+  await assert.rejects(save({ hammers: 1100, gems: 6 }, { hammers: 1000, gems: 5 }), { code: 'changed' });
+  assert.deepEqual([data.load(player).values.hammers, data.load(player).values.gems], [1500, 5]);
+  // Other fields, the same number and a decision made after seeing the newer number go through.
+  assert.equal((await save({ gems: 7 }, { gems: 5 })).values.hammers, 1500);
+  assert.equal((await save({ hammers: 1500 }, { hammers: 1000 })).values.hammers, 1500);
+  assert.equal((await save({ hammers: 1100 }, { hammers: 1500 })).values.hammers, 1100);
+});
+
 test('leaving the server ends saving and only clan members connect a phone', async t => {
   let answer = 'gone';
   const { data, state } = setup(t, async () => { if (answer === 'down') throw new Error('Discord is down'); return answer; });

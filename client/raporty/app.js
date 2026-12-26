@@ -4,7 +4,7 @@ import { when } from '../shared/format.js';
 import { initHelp } from '../shared/help.js';
 import { help } from './help.js';
 import { box, pick, pickBar, publishChange, publishClick, stopPicking } from './publish.js';
-import './scroll.js';
+import { boxes } from './scroll.js';
 import { ascensionTypes, byId, cats, chat, data, days, esc, fmt, focusDay, load, manager, members, nameOf, players, ranking, short, tech, today } from './store.js';
 import { flagButton, historyOf, isFlagged, mark, openCount, suspectChange, suspectClick, suspectInput, suspectSource, suspectView } from './suspects.js';
 import { planClick, warChange, warScreen, warView } from './war.js';
@@ -187,21 +187,60 @@ async function copy(text) {
   return done;
 }
 let loaded = 0;
-async function fetchData() {
-  load(await call('data'));
+function accept(next) {
+  load(next);
   loaded = Date.now();
   const date = (key, options) => new Date(`${key}T12:00:00Z`).toLocaleDateString('pl-PL', options);
   $('#week').textContent = `Wojna ${date(data.week.from, { day: 'numeric', month: 'long' })} – ${date(data.week.to, { day: 'numeric', month: 'long' })}`;
 }
-// New numbers appear by themselves, but never while somebody is typing, choosing or reading a card.
-async function freshen(age) {
-  if (document.hidden || Date.now() - loaded < age || pick.on || document.querySelector('dialog[open]') || document.activeElement?.matches('input,textarea,select')) return;
-  loaded = Date.now();
-  try { await fetchData(); refresh(); } catch (error) { console.warn('Refresh failed:', explain(error)); }
+/** Repaints with the filter, sorting, picked players, scrolling and focus as they were. */
+function repaint(changed) {
+  const view = $('#view'), active = document.activeElement, scrolls = [...document.querySelectorAll(boxes)].map(el => [el.scrollLeft, el.scrollTop]);
+  const attribute = [...active.attributes].find(({ name }) => name.startsWith('data-'));
+  const same = active.id ? `#${active.id}` : active.matches('td.name') ? `[data-player="${CSS.escape(active.parentElement.dataset.player)}"] td.name` : attribute && `${active.localName}[${attribute.name}="${CSS.escape(attribute.value)}"]`;
+  const inTools = view.contains(active) && active.matches('input,select') || $('#cols')?.getAttribute('aria-expanded') === 'true', top = view.scrollTop;
+  // The search field and the open "Widok" menu stay untouched, only the table below them changes.
+  if ($('.sheet') && inTools) { tabs(); sheet(); } else render();
+  view.scrollTop = top;
+  document.querySelectorAll(boxes).forEach((el, i) => { if (scrolls[i]) [el.scrollLeft, el.scrollTop] = scrolls[i]; });
+  if (same && document.activeElement !== active) $(same)?.focus({ preventScroll: true });
+  for (const row of document.querySelectorAll('tr[data-player]')) if (changed.has(row.dataset.player)) row.classList.add('justnow');
+}
+/** New numbers appear by themselves within seconds, but never under a finger, an open window or somebody who is just typing. */
+function follow() {
+  let busy = false, stale = false, tick = 0, moved = 0, used = Date.now(), held = false;
+  const calm = () => { const quiet = Date.now() - Math.max(moved, 0);
+    return !held && quiet > 1000 && !document.querySelector('dialog[open]') && (quiet > 15000 || !document.activeElement?.matches('select,input:not(#q):not([type=checkbox])')); };
+  for (const type of ['pointerdown', 'keydown', 'input', 'scroll']) addEventListener(type, () => { moved = used = Date.now(); }, true);
+  addEventListener('pointerdown', () => { held = true; }, true);
+  for (const type of ['pointerup', 'pointercancel', 'blur']) addEventListener(type, () => { held = false; }, true);
+  const look = async () => {
+    if (busy || document.hidden) return;
+    busy = true;
+    try {
+      const every = Date.now() - used > 600000 ? 30 : 5;
+      // Names and roles come from Discord and are not part of the version, so everything is read again every three minutes.
+      if (!stale && tick++ % every === 0) stale = Date.now() - loaded > 180000 || (await call('version.json')).version !== data.version;
+      if (stale && calm()) {
+        const before = new Map(players.map(p => [p.id, p.updatedAt]));
+        const next = await call('data');
+        // Somebody may have opened a window or started typing while the answer was on its way.
+        if (calm()) {
+          accept(next);
+          stale = false;
+          const top = moved;
+          repaint(new Set(players.filter(p => before.get(p.id) !== p.updatedAt).map(p => p.id)));
+          requestAnimationFrame(() => { moved = top; });
+        }
+      }
+    } catch (error) { tick = 1; console.warn('Refresh failed:', explain(error)); }
+    busy = false;
+  };
+  setInterval(look, 1000);
+  document.addEventListener('visibilitychange', () => { tick = 0; look(); });
 }
 start(async () => {
-  await fetchData();
+  accept(await call('data'));
   render();
-  document.addEventListener('visibilitychange', () => freshen(60000));
-  setInterval(() => freshen(180000), 30000);
+  follow();
 });

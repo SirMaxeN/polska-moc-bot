@@ -2,7 +2,7 @@ import { NumberParser } from '../../src/domain/NumberParser.js';
 import { ScoringService } from '../../src/domain/ScoringService.js';
 import { ResourceImport } from '../../src/discord/ResourceImport.js';
 import { call, explain, start, toast } from '../shared/discord.js';
-import { dayNames, fmt, plural, when } from '../shared/format.js';
+import { dayNames, escapeHtml, fmt, plural, when } from '../shared/format.js';
 import { initHelp } from '../shared/help.js';
 import { icon } from '../shared/icons.js';
 import { help } from './help.js';
@@ -22,13 +22,21 @@ const isCost = key => key.includes('cost');
 let data;
 let saved;
 let saving = false;
+let asking = false;
+/** Counts the fills, so an answer asked for before a save cannot bring old numbers back. */
+let revision = 0;
+/** The text every field got from the bot: a different one means that the player has typed. */
+const shown = {};
+/** Fields the player is changing while a newer number has been saved elsewhere, usually by the scanner. */
+const newer = new Set();
 
 const rowHtml = ([key, label, small]) => `<div class="row" data-key="${key}">
   <label for="${key}">${icon(key)}<span>${label}${small ? `<small>${small}</small>` : ''}</span></label>
   ${isCost(key) ? '<span></span>' : `<button type="button" class="btn zero" tabindex="-1" data-zero="${key}" aria-label="Wyzeruj: ${label}">0</button>`}
   <span class="field"><input id="${key}" inputmode="decimal" autocomplete="off" maxlength="128" aria-describedby="${key}-note" placeholder=" " enterkeyhint="next">
   <button type="button" class="clear" tabindex="-1" data-clear="${key}" aria-label="Wyczyść: ${label}">✕</button></span>
-  <div class="note" id="${key}-note" aria-live="polite"></div></div>`;
+  <div class="note" id="${key}-note" aria-live="polite"></div>
+  <div class="newer" hidden><span></span> <button type="button" class="btn" tabindex="-1" data-take="${key}">Weź tę liczbę</button></div></div>`;
 $('#fields').innerHTML = groups.map(([title, text, list]) => `<fieldset><legend>${title}</legend><p class="muted">${text}</p>${list.map(rowHtml).join('')}</fieldset>`).join('');
 
 const operators = [['+', '+', 'Dodaj'], ['-', '−', 'Odejmij'], ['*', '×', 'Pomnóż'], ['/', '÷', 'Podziel']];
@@ -38,7 +46,7 @@ bar.innerHTML = operators.map(([key, sign, label]) => `<button type="button" cla
 
 /** What the page would save now, with the note under every field. */
 function read() {
-  const values = {}, changes = {}, check = [];
+  const values = {}, changes = {}, check = [], conflicts = [];
   let bad = 0;
   for (const key of keys) {
     const row = $(`[data-key=${key}]`), text = $(`#${key}`).value.trim();
@@ -55,8 +63,12 @@ function read() {
     const change = changed ? `= ${fmt(values[key])}${saved[key] === null ? '' : `, było ${fmt(saved[key])}`}` : '';
     row.querySelector('.note').textContent = error || (text === '' && usual ? `Puste, więc liczymy zwykły koszt: ${usual}` : missing ? (saved[key] === null ? 'Nie wpisane' : `Nie wpisane: zostaje ${fmt(saved[key])}`)
       : zero ? `${change ? `${change}. ` : ''}Masz 0, na pewno?` : change);
+    const conflict = newer.has(key) && (changed || !!error), box = row.querySelector('.newer');
+    if (conflict) conflicts.push(key);
+    if (conflict === box.hidden) box.hidden = !conflict;
+    if (conflict) box.querySelector('span').textContent = `W międzyczasie zapisano: ${fmt(saved[key])}`;
   }
-  return { values, changes, bad, check };
+  return { values, changes, bad, check, conflicts };
 }
 
 const points = values => {
@@ -91,18 +103,109 @@ function fill(next, typed = {}) {
   data = next;
   saved = next.values;
   $('#who').textContent = `${next.name} · ${next.updatedAt ? `zapisane: ${when(next.updatedAt)}` : 'w tym tygodniu jeszcze nic nie zapisano'}`;
-  for (const key of keys) $(`#${key}`).value = typed[key] ?? saved[key] ?? '';
+  revision++;
+  newer.clear();
+  for (const key of keys) {
+    shown[key] = String(saved[key] ?? '');
+    $(`#${key}`).value = typed[key] ?? shown[key];
+  }
   update();
 }
 
+/** Takes over numbers saved elsewhere while the form is open. What the player is typing stays and gets a hint instead. */
+function merge(next) {
+  const typed = {}, fresh = [], known = new Set(newer), before = saved, newWeek = next.week !== data.week;
+  for (const key of keys) {
+    const text = $(`#${key}`).value, differs = next.values[key] !== before[key];
+    if (text.trim() !== shown[key]) { typed[key] = text; if (differs) known.add(key); }
+    else if (differs) fresh.push(key);
+  }
+  const active = document.activeElement, caret = active?.id in typed ? [active.selectionStart, active.selectionEnd] : null;
+  fill(next, typed);
+  if (caret) active.setSelectionRange(...caret);
+  else if (fresh.includes(active?.id)) active.select();
+  if (newWeek) {
+    $('#notice').hidden = !Object.keys(typed).length;
+    $('#notice').textContent = 'Zaczął się nowy tydzień i stare liczby zniknęły. Zostawiliśmy to, co przed chwilą wpisano. Sprawdź i zapisz jeszcze raz.';
+    if ($('#notice').hidden) toast('Zaczął się nowy tydzień. Pola są puste.');
+    return;
+  }
+  for (const key of known) newer.add(key);
+  update();
+  for (const key of fresh) {
+    const row = $(`[data-key=${key}]`);
+    row.classList.add('fresh');
+    setTimeout(() => row.classList.remove('fresh'), 4000);
+  }
+  if (fresh.length) toast(`Wczytano nowe liczby: ${fresh.length}`);
+}
+
+/** The open form follows the scanner. Without any typing for ten minutes it asks less often. */
+function followScanner() {
+  let busy = false, rounds = 0;
+  const look = async () => {
+    if (busy || saving || asking || document.hidden) return;
+    busy = true;
+    const at = revision;
+    try {
+      const next = await call('data.json');
+      if (at === revision && !saving && !asking && JSON.stringify(next) !== JSON.stringify(data)) { rounds = 0; merge(next); }
+    } catch { /* The next round asks again. */ }
+    busy = false;
+  };
+  setInterval(() => { if (++rounds < 150 || rounds % 8 === 0) look(); }, 4000);
+  document.addEventListener('visibilitychange', () => { rounds = 0; look(); });
+  $('#form').addEventListener('input', () => { rounds = 0; });
+}
+
+/** Asks which number should stay, one by one. Returns the fields that keep the newer number, or null when the player goes back. */
+function askWhich(conflicts, values) {
+  const labels = Object.fromEntries(groups.flatMap(([, , list]) => list)), box = document.createElement('dialog'), chosen = {};
+  box.className = 'leave which';
+  box.innerHTML = `<h2>Którą liczbę zostawić?</h2><p>W międzyczasie zapisano nowsze dane, na przykład ze skanera.</p>
+    ${conflicts.map(key => `<div class="pick"><b>${escapeHtml(labels[key])}</b><div><button type="button" class="btn" aria-pressed="false" data-key="${key}" data-pick="mine">Twoja<span>${fmt(values[key])}</span></button>
+    <button type="button" class="btn" aria-pressed="false" data-key="${key}" data-pick="newer">Nowsza<span>${fmt(saved[key])}</span></button></div></div>`).join('')}
+    <div class="end"><button type="button" class="btn" value="back">Wróć</button><button type="button" class="btn primary" value="save" disabled>Zapisz</button></div>`;
+  document.body.append(box);
+  box.showModal();
+  return new Promise(resolve => {
+    box.addEventListener('click', event => {
+      const button = event.target.closest('button');
+      if (!button) return;
+      if (button.value) { box.close(button.value); return; }
+      chosen[button.dataset.key] = button.dataset.pick;
+      for (const other of box.querySelectorAll(`[data-key=${button.dataset.key}]`)) other.setAttribute('aria-pressed', String(other === button));
+      box.querySelector('[value=save]').disabled = conflicts.some(key => !chosen[key]);
+    });
+    box.addEventListener('close', () => { box.remove(); resolve(box.returnValue === 'save' ? conflicts.filter(key => chosen[key] === 'newer') : null); });
+  });
+}
+
+function take(key) {
+  newer.delete(key);
+  $(`#${key}`).value = shown[key];
+}
+
 async function save() {
-  const { changes, bad } = read();
-  if (saving || bad || !Object.keys(changes).length) return;
+  let { values, changes, bad, conflicts } = read();
+  if (saving || asking || bad || !Object.keys(changes).length) return;
+  if (conflicts.length) {
+    asking = true;
+    const taken = await askWhich(conflicts, values);
+    asking = false;
+    if (!taken) return;
+    taken.forEach(take);
+    conflicts.forEach(key => newer.delete(key));
+    update();
+    ({ changes } = read());
+    if (!Object.keys(changes).length) { toast('Zostały nowsze liczby'); return; }
+  }
+  let again = false;
   saving = true;
   $('#fields').inert = true;
   update();
   try {
-    const next = await call('data', { week: data.week, values: changes });
+    const next = await call('data', { week: data.week, values: changes, base: Object.fromEntries(Object.keys(changes).map(key => [key, saved[key]])) });
     bar.remove();
     saving = false;
     $('#notice').hidden = true;
@@ -118,9 +221,16 @@ async function save() {
         $('#notice').textContent = 'Zaczął się nowy tydzień i stare liczby zniknęły. Zostawiliśmy to, co przed chwilą wpisano. Sprawdź i zapisz jeszcze raz.';
         $('#notice').scrollIntoView({ block: 'center' });
       } else toast('Zaczął się nowy tydzień. Otwórz formularz ponownie.', true);
+    } else if (error.code === 'changed') {
+      // A scan arrived just before saving: nothing was written yet, so the player decides first.
+      const next = await call('data').catch(() => null);
+      if (next) merge(next);
+      again = !!read().conflicts.length;
+      if (!again) toast('Dane właśnie się zmieniły. Sprawdź i zapisz jeszcze raz.', true);
     } else toast(explain(error), true);
     update();
   } finally { $('#fields').inert = false; }
+  if (again) await save();
 }
 
 function wire() {
@@ -155,11 +265,12 @@ function wire() {
   });
   form.addEventListener('keydown', event => { if (event.key === 'Enter' && rowInput(event)) { event.preventDefault(); next(event.target); } });
   // The helper buttons never take the focus, so the phone keyboard stays open.
-  form.addEventListener('pointerdown', event => { if (event.target.closest('[data-clear],[data-zero],.keys')) event.preventDefault(); });
+  form.addEventListener('pointerdown', event => { if (event.target.closest('[data-clear],[data-zero],[data-take],.keys')) event.preventDefault(); });
   form.addEventListener('click', event => {
-    const { clear, zero, op } = event.target.dataset;
+    const { clear, zero, op, take: taken } = event.target.dataset;
     if (clear) { $(`#${clear}`).value = ''; $(`#${clear}`).focus(); update(); }
     else if (zero) { $(`#${zero}`).value = '0'; update(); }
+    else if (taken) { take(taken); update(); }
     else if (op) { const input = bar.closest('.row').querySelector('input'); input.focus(); operator(input, op); }
     else if ('next' in event.target.dataset) next(bar.closest('.row').querySelector('input'));
   });
@@ -207,4 +318,4 @@ function wireScanner() {
 }
 
 initHelp(() => help);
-start(async () => { fill(await call('data')); wire(); wireScanner(); }, () => !!document.querySelector('.row.changed, .row.bad'));
+start(async () => { fill(await call('data')); wire(); wireScanner(); followScanner(); }, () => !!document.querySelector('.row.changed, .row.bad'));

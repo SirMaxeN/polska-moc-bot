@@ -105,3 +105,4 @@ header .helpbtn{flex:none}@media(max-width:760px){header{gap:.45rem}.helpbtn{min
 @media(max-width:760px){header #table{flex:1 1 0;max-width:none}}
 @media(max-width:350px){header #table{padding-inline:.35rem;font-size:15px}}
 .preview{border:2px solid #fdb022;border-radius:10px;padding:.8rem 1.1rem;background:color-mix(in srgb,#fdb022 14%,transparent)}.preview b{color:#fdb022;font-size:1.15rem;letter-spacing:.04em}.preview p{margin:.25rem 0 0}
+@keyframes justnow{from{background:var(--mountMerge)}}.justnow td.name{animation:justnow 4s ease-out}@media(prefers-reduced-motion:reduce){.justnow td.name{animation:none}}

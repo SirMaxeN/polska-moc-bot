@@ -12,7 +12,8 @@ export class PlayerData {
   }
 
   async handle(method, route, session, body) {
-    if (method === 'GET' && route === 'data') return this.load(session);
+    // The open form asks for `data.json` every few seconds: the host limits quick requests to addresses without a file name.
+    if (method === 'GET' && (route === 'data' || route === 'data.json')) return this.load(session);
     if (method === 'POST' && route === 'data') return this.save(session, body);
     if (method === 'POST' && route === 'phone') return this.pair(session);
     if (method === 'POST' && route === 'phone/revoke') return this.revoke(session);
@@ -44,6 +45,12 @@ export class PlayerData {
     const { tech } = this.database.snapshot(session.guildId, now);
     // The weekly reset cleared the numbers this page was comparing with.
     if (body.week !== this.database.calendar.cycle(now).id) throw new ActivityError(409, 'new-week');
+    // `base` holds what the page was showing. A scan saved in the meantime is never overwritten before the player has seen it.
+    const current = this.database.profile(session.guildId, session.userId), base = body.base ?? {};
+    if (Object.entries(values).some(([field, value]) => {
+      const stored = current?.[field] ?? null;
+      return Object.hasOwn(base, field) && base[field] !== stored && value !== stored;
+    })) throw new ActivityError(409, 'changed');
     PlayerResources.save(this.database, this.scoring, session, values, now, tech);
     return this.load(session);
   }
