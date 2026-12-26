@@ -2,6 +2,8 @@ import { UserInputError } from '../domain/UserInputError.js';
 import { noEdits, packFights, solveWar, warOutcome } from '../domain/WarEdits.js';
 import { ActivityError } from '../http/ActivityError.js';
 import { ParticipationReminders } from '../discord/ParticipationReminders.js';
+import { listImages, palette } from '../discord/ListImage.js';
+import { reportPng } from '../discord/ReportImages.js';
 import { WarReport } from '../discord/WarReport.js';
 
 const resources = ['skill_tickets', 'mount_keys', 'mounts', 'hammers', 'pets', 'skill_cost_x5', 'mount_cost', 'green_vials', 'gems'];
@@ -168,26 +170,53 @@ export class ReportsData {
     return { channels: channels.map(channel => ({ id: channel.id, name: channel.name, group: channel.group, canPost: channel.canPost, clan: visible.has(channel.id) })) };
   }
 
-  /** Sends the picked rows as plain messages. Nothing in them can mention anybody. */
+  /** Sends the rows as pictures of the table, or as text where the bot may not attach files. Nothing in them can mention anybody. */
   async send({ guildId }, body) {
-    const nonce = requestId(body.requestId), title = text(body.title, 100), intro = text(body.intro, 500);
+    const nonce = requestId(body.requestId), title = text(body.title, 100), intro = text(body.intro, 500), note = text(body.note, 300);
     const cells = (list, max) => Array.isArray(list) && list.length > 0 && list.length <= 12 && list.every(cell => typeof cell === 'string' && cell.length <= max);
-    if (!title || !cells(body.head, 60) || !Array.isArray(body.rows) || !body.rows.length || body.rows.length > 200 || !body.rows.every(row => cells(row, 200) && row.length === body.head.length)) {
+    const columns = Array.isArray(body.columns) && body.columns.length <= 12 && body.columns.every(column => typeof column?.label === 'string' && column.label.length <= 60)
+      ? body.columns.map(({ label, color, sort }) => ({ label, color: Object.hasOwn(palette, color ?? '') ? color : null, sort: sort === 1 || sort === -1 ? sort : 0 })) : [];
+    if (!title || !columns.length || !Array.isArray(body.rows) || !body.rows.length || body.rows.length > 200 || !body.rows.every(row => cells(row, 200) && row.length === columns.length)) {
       throw new UserInputError('Nie ma czego wysłać. Zaznacz od 1 do 200 pozycji.');
     }
     const channel = (await this.directory.channels(guildId)).find(item => item.id === body.channelId);
     if (!channel?.canPost) throw new UserInputError('Bot nie może pisać na tym kanale. Wybierz inny.');
-    const messages = ReportsData.messages(title, intro, body.head, body.rows);
-    for (const [part, message] of messages.entries()) {
-      const response = await this.directory.post(channel.id, message, `${nonce}-${part}`);
+    const percent = value => Number.isInteger(value) && value >= 0 && value <= 100;
+    const shades = Array.isArray(body.shades) && body.shades.length === body.rows.length && body.shades.every(row => Array.isArray(row) && row.length === columns.length && row.every(percent)) ? body.shades : null;
+    const foot = cells(body.foot, 60) && body.foot.length === columns.length ? body.foot : null;
+    const plain = () => ReportsData.messages(title, intro, note, columns, body.rows);
+    let messages = await ReportsData.pictures(title, intro, listImages({ title, note, columns, rows: body.rows, shades, foot })) ?? plain();
+    for (let part = 0; part < messages.length; part++) {
+      let response = await this.directory.post(channel.id, messages[part], `${nonce}-${part}`);
+      // Without the right to attach files the same list goes out as text.
+      if (part === 0 && messages[0].files && [400, 403, 413].includes(response.status)) {
+        messages = plain();
+        response = await this.directory.post(channel.id, messages[0], `${nonce}-t`);
+      }
       if (!response.ok) throw new UserInputError(part ? `Wysłano ${part} z ${messages.length} części. Discord nie przyjął reszty.` : 'Discord nie przyjął wiadomości. Sprawdź uprawnienia bota na tym kanale.');
     }
     return { channel: channel.name };
   }
 
-  static messages(title, intro, head, rows) {
-    const lines = rows.map((row, index) => `${index + 1}. **${WarReport.clean(row[0])}**${row.slice(1).map((cell, i) => ` · ${WarReport.clean(head[i + 1])}: ${WarReport.clean(cell)}`).join('')}`);
-    const parts = [''];
+  static async pictures(title, intro, images) {
+    const messages = [];
+    for (const [index, svg] of images.entries()) {
+      const file = await reportPng(`lista-${index + 1}.png`, svg);
+      if (!file) return null;
+      messages.push({ content: index ? '' : `${intro ? `${intro}\n` : ''}**${WarReport.clean(title)}**`, allowed_mentions: { parse: [] }, files: [file] });
+    }
+    return messages;
+  }
+
+  static messages(title, intro, note, columns, rows) {
+    // The sorted column leads, the rest is small print below the name.
+    const lead = Math.max(1, columns.findIndex((column, i) => i && column.sort));
+    const cell = (row, i) => `${WarReport.clean(columns[i].label)}: ${WarReport.clean(row[i])}`;
+    const lines = rows.map((row, index) => {
+      const rest = columns.map((_, i) => i).filter(i => i && i !== lead).map(i => cell(row, i)).join(' · ');
+      return `**${index + 1}. ${WarReport.clean(row[0])}**${columns.length > 1 ? ` · ${cell(row, lead)}` : ''}${rest ? `\n-# ${rest}` : ''}`;
+    });
+    const parts = [note ? `-# ${WarReport.clean(note)}\n` : ''];
     for (const line of lines) {
       if (parts.at(-1).length + line.length + 1 > 3900) parts.push('');
       parts[parts.length - 1] += `${parts.at(-1) ? '\n' : ''}${line}`;

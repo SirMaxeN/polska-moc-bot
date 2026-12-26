@@ -23,11 +23,11 @@ function within(promise, ms) {
 
 let session;
 // Relative addresses work both behind Discord's proxy (mapped to /) and directly on the host.
-export async function call(path, body) {
+export async function call(path, body, ms = 20000) {
   let response;
   try {
     response = await fetch(`api/${path}`, {
-      method: body ? 'POST' : 'GET', signal: AbortSignal.timeout(20000),
+      method: body ? 'POST' : 'GET', signal: AbortSignal.timeout(ms),
       headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(session ? { Authorization: `Bearer ${session}` } : {}) },
       ...(body ? { body: JSON.stringify(body) } : {}),
     });

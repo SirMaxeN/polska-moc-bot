@@ -27,7 +27,8 @@ The post is always the last message of its channel. The bot receives no live eve
 3. On the host, create `activities.json` beside the bot's database, permissions 0600: `{ "clientId": "…", "clientSecret": "…", "guildId": "…" }`, with the same values the game uses. Do not press "Reset Secret": that would sign the game out. Never commit the file.
 4. Optional: `"enabled": ["dane", "zarzad"]` switches on only some screens. `raporty` also turns the Sunday scan into a draft.
 5. Restart the bot.
-6. Open the Activity with the owner's account and with an ordinary clan member, on a computer and a phone. The owner alone proves little: Discord may treat the people of the application differently from other members.
+6. Every channel with an Activity button needs "Use Activities" (Używanie aktywności) for @everyone or the clan role; without it the bot tells the player what is missing.
+7. Open the Activity with the owner's account and with an ordinary clan member, on a computer and a phone. The owner alone proves little: Discord may treat the people of the application differently from other members.
 
 ## What the reports should tell about the war
 
@@ -75,7 +76,7 @@ An alert is a hint, not proof: a typing mistake looks the same as a loss. Marks,
 
 ## Sending a list to a channel
 
-"Publikuj" on a list or on the suspects turns on row picking; with nothing picked the list on screen is sent, with its filter, sorting and visible columns. The page sends the texts of the rows; the server checks the management role, limits and escapes the texts, disables all mentions and accepts only channels of the clan server where the bot may write. Long lists are split into several embeds. The channel list says who sees each channel, and management notes are never sent.
+"Publikuj" on a list or on the suspects turns on row picking; with nothing picked the list on screen is sent, with its filter, sorting and visible columns. The list goes out as pictures of the table (`src/discord/ListImage.js`, 17 rows each, the filter and sorting named on top); the dialog draws its preview with the same code. Without the right to attach files it goes out as text. The page sends the texts of the rows; the server checks the management role, limits and escapes the texts, disables all mentions and accepts only channels of the clan server where the bot may write. Decorated letters in names become plain ones, because the bundled font has no others. The channel list says who sees each channel, and management notes are never sent.
 
 ## Screen sizes
 

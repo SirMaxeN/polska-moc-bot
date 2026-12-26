@@ -1,3 +1,4 @@
+import { listImages } from '../../src/discord/ListImage.js';
 import { call, explain, toast } from '../shared/discord.js';
 import { esc, manager, newId } from './store.js';
 
@@ -16,15 +17,17 @@ export function pickBar(source) {
 export function stopPicking() { pick.on = false; pick.set.clear(); }
 
 async function dialog(s) {
-  const list = pick.set.size ? s.all.filter(item => pick.set.has(item.key)) : s.current;
+  // Always in the order of the screen; rows picked before a filter was changed stay in the list.
+  const list = pick.set.size ? s.all.filter(item => pick.set.has(item.key)) : s.current, seen = new Set(s.current.map(item => item.key)), outside = list.filter(item => !seen.has(item.key)).length;
   const { channels } = await call('channels'), card = $('#card'), usable = channels.filter(channel => channel.canPost);
-  sending = { requestId: newId(), title: s.title, head: s.head, rows: list.map(item => item.cells.map(String)) };
+  sending = { requestId: newId(), title: s.title, note: s.note(!!pick.set.size), columns: s.columns, rows: list.map(item => item.cells.map(String)), shades: s.shaded ? list.map(item => item.shades) : null, foot: s.foot?.(list) ?? null };
+  const images = listImages(sending);
   card.innerHTML = `<div class="cardhead"><h2>Publikuj: ${esc(s.title)}</h2><button type="button" class="btn" id="close">Zamknij</button></div>
     <label class="note">Kanał<select id="channel" data-secret="${s.secret ? 1 : ''}"><option value="">Wybierz kanał</option>${usable.map(channel => `<option value="${esc(channel.id)}" data-name="${esc(channel.name)}" data-clan="${channel.clan ? 1 : ''}"># ${esc(channel.name)} (${channel.clan ? 'widzi cały klan' : 'ukryty przed klanem'})</option>`).join('')}</select></label>
     ${usable.length < channels.length ? '<p class="muted">Nie ma tu kanałów, na których bot nie może pisać.</p>' : ''}
     <p class="warn" id="leak" hidden>⚠ Ten kanał widzi cały klan, a to lista podejrzanych. Sprawdź, czy na pewno tak ma być.</p>
     <label class="note">Wiadomość nad listą (niewymagana)<textarea id="intro" rows="2" maxlength="500"></textarea></label>
-    <p class="muted previewhead">Podgląd, pozycji: ${list.length}${s.about ? `. ${s.about}` : ''}</p><div class="preview num" tabindex="0" aria-label="Podgląd"><table class="cmp"><thead><tr>${s.head.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${list.map(item => `<tr>${item.cells.map(cell => `<td>${esc(cell)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
+    <p class="muted previewhead">Tak to będzie wyglądać. Pozycji: ${list.length}${images.length > 1 ? `, obrazków: ${images.length}` : ''}${outside ? `, w tym spoza filtra: ${outside}` : ''}. ${s.about}</p><div class="sendpreview" tabindex="0" aria-label="Podgląd">${images.join('')}</div>
     <div class="cardtools"><button type="button" class="btn go" data-pub="send" disabled>Wyślij</button></div>`;
   if (!card.open) card.showModal();
   card.scrollTop = 0;
@@ -39,7 +42,7 @@ export function publishClick(e, source, repaint) {
   if (act === 'next') { button.disabled = true; dialog(source()).catch(error => toast(explain(error), true)).finally(() => { button.disabled = false; }); return true; }
   if (act === 'send') {
     button.disabled = true;
-    call('send', { ...sending, channelId: $('#channel').value, intro: $('#intro').value })
+    call('send', { ...sending, channelId: $('#channel').value, intro: $('#intro').value }, 60000)
       .then(({ channel }) => { $('#card').close(); stopPicking(); repaint(`Wysłano na #${channel}`); })
       .catch(error => { button.disabled = false; toast(explain(error), true); });
     return true;

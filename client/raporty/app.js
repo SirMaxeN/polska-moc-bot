@@ -54,8 +54,23 @@ function tabs() {
 /** What the publish dialog may send: everything in this tab, and the part on screen now. */
 function source() {
   if (state.tab === 'podejrzani') return suspectSource();
-  const t = current(), cols = t.cols.filter(c => !t.hidden.has(c.key)), item = p => ({ key: `p:${p.id}`, cells: [p.name, ...cols.map(c => c.get(p) == null ? '–' : c.sum ? fmt(c.get(p)) : c.show(c.get(p)))] });
-  return { title: t === tables[state.tab] || t === chatTable ? t.label : `Wzniesienia, ${t.label.toLocaleLowerCase('pl')}`, head: ['Gracz', ...cols.map(c => c.label)], all: rows(t, true).map(item), current: rows(t).map(item), about: 'Kolumny jak w tabeli' };
+  const t = current(), cols = t.cols.filter(c => !t.hidden.has(c.key)), shade = shading(t, cols), flagged = state.filter === 'flag', sorted = key => t.sort[0] === key ? t.sort[1] : 0;
+  const number = v => v >= 1e6 ? short(v) : fmt(v);
+  const item = p => ({ key: `p:${p.id}`, p, cells: [p.name, ...cols.map(c => c.get(p) == null ? '–' : (c.sum || c.key === 'best' ? number(c.get(p)) : c.show(c.get(p))) + (c.note?.(p) ?? ''))], shades: [0, ...cols.map(c => shade(c, c.get(p)))] });
+  const filters = { today: 'zaktualizowali dziś', stale: 'czekają na aktualizację', asc: 'ze wzniesieniem' }, by = cols.find(c => c.key === t.sort[0])?.label ?? (t.sort[0] === 'name' ? 'Gracz' : t.cols.find(c => c.key === t.sort[0])?.label);
+  return { title: t === tables[state.tab] || t === chatTable ? t.label : `Wzniesienia, ${t.label.toLocaleLowerCase('pl')}`, secret: flagged, shaded: state.heat,
+    columns: [{ label: 'Gracz', sort: sorted('name') }, ...cols.map(c => ({ label: c.label, color: c.color, sort: sorted(c.key) }))], all: rows(t, true).map(item), current: rows(t).map(item),
+    // The filter of marked players is never named: the list may go to a channel the whole clan reads.
+    note: picked => [`Stan z: ${when(new Date())}`, `sortowanie: ${by}, ${t.sort[1] > 0 ? 'rosnąco' : 'malejąco'}`, ...(picked ? ['wybrani gracze'] : [filters[state.filter] && `filtr: ${filters[state.filter]}`, state.q.trim() && `szukane: ${state.q.trim()}`])].filter(Boolean).join(' · '),
+    foot: list => cols.some(c => c.sum) && list.length > 1 ? [`Suma (${list.length})`, ...cols.map(c => c.sum ? number(list.reduce((sum, { p }) => sum + (c.get(p) ?? 0), 0)) : '')] : null,
+    about: 'Kolumny, filtr i kolejność są jak w tabeli. Kolumny ukryjesz przyciskiem „Widok”.' };
+}
+/** How strongly a cell is coloured, in percent of the column colour. */
+function shading(t, cols) {
+  const all = listOf(t).filter(p => !t.rows || t.rows(p)), max = Object.fromEntries(cols.filter(c => c.color).map(c => [c.key, Math.max(1, ...all.map(p => c.get(p) ?? 0))]));
+  // Power differs by a factor of tens inside a clan, so its colour follows the place, not the amount.
+  const place = Object.fromEntries(cols.filter(c => c.byPlace).map(c => [c.key, listOf(t).map(c.get).sort((x, y) => x - y)]));
+  return (c, v) => c.color && v ? Math.round((c.byPlace ? place[c.key].indexOf(v) / place[c.key].length : v / max[c.key]) * 58) : 0;
 }
 function go(tab) { stopPicking(); state.tab = tab; state.filter = 'all'; render(); }
 function rows(t, every = false) {
@@ -68,15 +83,12 @@ function rows(t, every = false) {
 }
 function sheet() {
   const t = current(), list = rows(t), cols = t.cols.filter(c => !t.hidden.has(c.key));
-  const max = Object.fromEntries(cols.filter(c => c.color).map(c => [c.key, Math.max(1, ...listOf(t).filter(p => !t.rows || t.rows(p)).map(p => c.get(p) ?? 0))]));
-  // Power differs by a factor of tens inside a clan, so its colour follows the place, not the amount.
-  const place = Object.fromEntries(cols.filter(c => c.byPlace).map(c => [c.key, listOf(t).map(c.get).sort((a, b) => a - b)]));
-  const depth = (c, v) => c.byPlace ? place[c.key].indexOf(v) / place[c.key].length : v / max[c.key];
+  const shade = shading(t, cols);
   const head = (key, label, cls = '', sub = '', color) => { const on = t.sort[0] === key;
     return `<th class="${cls}" aria-sort="${on ? (t.sort[1] > 0 ? 'ascending' : 'descending') : 'none'}"><button data-sort="${key}">${label}${on ? (t.sort[1] > 0 ? ' ↑' : ' ↓') : ''}${sub ? `<small>${sub}</small>` : ''}</button>${color ? `<i style="background:var(--${color})"></i>` : ''}</th>`; };
   $('.sheet').innerHTML = !list.length ? `<p class="empty">${listOf(t).length ? 'Nikt nie pasuje do wyszukiwania i filtra.' : t.empty ?? 'Nikt jeszcze nie wpisał danych w tym tygodniu.'}</p>` : `<table><thead><tr><th class="rank"></th>${head('name', 'Gracz', 'name')}${cols.map(c => head(c.key, phone.matches && c.s || c.label, c.day === today && c.day ? 'today' : '', c.day === today && c.day ? `${c.sub}, dziś` : c.sub, c.color)).join('')}</tr></thead>
   <tbody>${list.map((p, i) => `<tr data-player="${esc(p.id)}" data-key="p:${esc(p.id)}" class="${pick.on && pick.set.has(`p:${p.id}`) ? 'picked' : ''}"><td class="rank">${box(`p:${p.id}`) || i + 1}</td><td class="name" tabindex="0"><div><span>${esc(p.name)}${p.ascension.length ? ' <span class="asc" title="Wzniesienie">⛰️</span>' : ''}</span>${flagButton(p)}</div></td>${cols.map(c => { const v = c.get(p);
-    return `<td${c.color && state.heat && v ? ` style="background:color-mix(in srgb,var(--${c.color}) ${Math.round(depth(c, v) * 58)}%,transparent)"` : ''}>${v == null ? '–' : esc(c.show(v) + (c.note?.(p) ?? ''))}</td>`; }).join('')}</tr>`).join('')}</tbody>
+    return `<td${c.color && state.heat && v ? ` style="background:color-mix(in srgb,var(--${c.color}) ${shade(c, v)}%,transparent)"` : ''}>${v == null ? '–' : esc(c.show(v) + (c.note?.(p) ?? ''))}</td>`; }).join('')}</tr>`).join('')}</tbody>
   <tfoot><tr><td class="rank"></td><td class="name">Suma (${list.length})</td>${cols.map(c => `<td>${c.sum ? (phone.matches ? tiny : fmt)(list.reduce((s, p) => s + (c.get(p) ?? 0), 0)) : ''}</td>`).join('')}</tr></tfoot></table>`;
   pickBar(source);
 }

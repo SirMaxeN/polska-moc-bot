@@ -48,7 +48,7 @@ const shownOf = list => list.filter(a => named(a.p) && fine.has(a.id) === showFi
 /** Notes stay with management: they are never part of what can be published. */
 export function suspectSource() {
   const flagged = staff.flags.map(f => ({ key: `f:${f.id}`, cells: [f.name, `Oznaczony: ${f.reason.toLocaleLowerCase('pl')}`, stamp(f.at)] })), item = a => ({ key: `a:${a.id}`, cells: [a.p.name, a.title, stamp(a.at)] }), list = all();
-  return { title: 'Podejrzani', secret: true, head: ['Gracz', 'Co', 'Kiedy'], all: [...flagged, ...list.map(item)], current: [...flagged.filter(x => named({ name: x.cells[0] })), ...shownOf(list).map(item)], about: 'Notatki zarządu nie są wysyłane' };
+  return { title: 'Podejrzani', secret: true, columns: ['Gracz', 'Co', 'Kiedy'].map(label => ({ label })), note: () => `Stan z: ${stamp(Date.now())}`, all: [...flagged, ...list.map(item)], current: [...flagged.filter(x => named({ name: x.cells[0] })), ...shownOf(list).map(item)], about: 'Notatki zarządu nie są wysyłane.' };
 }
 export function suspectView(root) {
   const names = [...new Set([...all().map(a => a.p.name), ...staff.flags.map(f => f.name)])].sort((a, b) => a.localeCompare(b, 'pl'));

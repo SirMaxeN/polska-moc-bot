@@ -79,7 +79,7 @@ dialog select{background:var(--raised);border:1px solid var(--line);border-radiu
 @media(max-width:760px){.sheet .name{min-width:7.6rem;max-width:7.6rem}.flag{padding:.45rem .5rem;margin:-.4rem -.2rem -.4rem 0}.siftbar{flex-direction:column;align-items:stretch}.alerts article{flex-direction:column;align-items:stretch;gap:.5rem}.acts .btn{flex:1;min-height:42px}#limit{font-size:16px}}
 #publish[aria-pressed=true]{background:#f1efec;color:#141416}#table{font-weight:650}th small,.cmp small,.edits small,.alerts small{font-size:.8rem}
 #pickbar{position:static;flex:none}.pick{width:20px;height:20px;margin:0;pointer-events:none;flex:none;accent-color:#c72c3b}.picked td,li.picked,article.picked{box-shadow:inset 0 0 0 99px #ffffff1c}
-.note select{font-size:16px;min-height:44px;width:100%}.note{margin-bottom:.7rem}.preview{max-height:15rem;overflow:auto;border:1px solid var(--line);border-radius:7px}.preview td,.preview th{font-size:.85rem;padding:.3rem .6rem}.previewhead{margin-bottom:.35rem}.preview td:nth-child(2){white-space:normal}
+.note select{font-size:16px;min-height:44px;width:100%}.note{margin-bottom:.7rem}.sendpreview{max-height:19rem;overflow:auto;border:1px solid var(--line);border-radius:7px}.sendpreview svg{display:block;width:100%;height:auto}.sendpreview svg+svg{border-top:6px solid var(--line)}.previewhead{margin-bottom:.35rem}
 .more{width:100%;margin-top:.6rem;min-height:44px}.map tbody tr{cursor:pointer}
 @media(max-width:760px){header{padding:.55rem .7rem;min-height:3.4rem}#table{font-size:16px;min-height:42px}nav button{flex:1;padding:.6rem .3rem}
 .sheet thead button,.sheet th small{letter-spacing:-.02em}.pair{padding:.35rem .3rem}.pair:not(.clash) .alt{display:none}.pair .to{font-size:.9rem;line-height:1.3}
@@ -98,7 +98,6 @@ dialog select{background:var(--raised);border:1px solid var(--line);border-radiu
 .pair .alt{white-space:normal}
 @media(max-width:400px){.war .cmp td,.war .cmp th{white-space:normal;padding-inline:.25rem!important;font-size:.85rem}.war .cmp{table-layout:fixed}.war .listtools .btn{padding-inline:.45rem}}
 @media(max-width:350px){.bars button{grid-template-columns:7rem 1fr 4rem}}
-.preview .cmp td:nth-child(2){text-align:left!important}
 header .helpbtn{flex:none}@media(max-width:760px){header{gap:.45rem}.helpbtn{min-width:40px}}@media(max-width:350px){header{padding-inline:.5rem;gap:.3rem}header .btn{padding-inline:.45rem}#table{max-width:36vw}}@media(max-height:500px){nav{padding-right:27rem}}
 .names{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(10rem,1fr));gap:.3rem}.names li{background:#ffffff08;border-radius:6px;padding:.35rem .6rem;overflow-wrap:anywhere}.blank{padding:2.5rem 1rem;text-align:center;display:grid;gap:.6rem;justify-items:center}.levels td small{display:block}
 .dash .full{grid-column:1/-1}

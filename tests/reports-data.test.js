@@ -5,6 +5,7 @@ import { WarCalendar } from '../src/domain/WarCalendar.js';
 import { ScoringService } from '../src/domain/ScoringService.js';
 import { UserInputError } from '../src/domain/UserInputError.js';
 import { wilson } from '../src/domain/WarSimulation.js';
+import { listImages } from '../src/discord/ListImage.js';
 import { WarReport } from '../src/discord/WarReport.js';
 import { Database } from '../src/storage/Database.js';
 import { MobileSync } from '../src/http/MobileSync.js';
@@ -21,7 +22,7 @@ function setup(t, start = '2026-12-26T12:00:00Z') {
   const members = [[manager, 'Szefowa'], [player, 'Kowal']].map(([user, nick]) => ({ user: { id: user }, nick, roles: [] }));
   const participation = { members: async () => { if (!state.roster) throw new Error('down'); return members; }, ascensions: async () => { if (!state.roster) throw new Error('down'); return new Map([[player, ['mounts']]]); }, enrollment: async () => null };
   const directory = { channels: async () => [{ id: id(30), name: 'raporty', canPost: true }, { id: id(31), name: 'zamek', canPost: false }], visible: async () => new Set([id(30)]),
-    post: async (channel, message, nonce) => { state.posts.push({ channel, message, nonce }); return { ok: true }; } };
+    post: async (channel, message, nonce) => { state.posts.push({ channel, message, nonce }); return state.refuseFiles && message.files ? { ok: false, status: 403 } : { ok: true, status: 200 }; } };
   const data = new ReportsData(database, { directory, participation, mobile, clock: () => state.now, membership: async (_, user) => user === left ? 'gone' : 'member' });
   const as = userId => {
     const run = (method, route, body = null) => data.handle(method, route, { guildId, userId, name: 'X' }, body, async () => state.staff.has(userId));
@@ -116,16 +117,38 @@ test('flags, dismissed signals and sent lists', async t => {
   assert.equal((await boss.post('unflag', { id: player })).staff.flags.length, 1);
   assert.deepEqual((await boss.post('clear', { signal: 's1', cleared: true })).staff.cleared, ['s1']);
   assert.deepEqual((await boss.post('clear', { signal: 's1', cleared: false })).staff.cleared, []);
-  const list = { title: 'Zasoby', head: ['Gracz', 'Młotki'], rows: Array.from({ length: 150 }, (_, i) => [`@everyone **Gracz ${i}** z długą nazwą`, '12 000']), requestId: 'request-0001', channelId: id(30), intro: 'Uwaga @everyone' };
+  const list = { title: 'Zasoby', note: 'sortowanie: Młotki, malejąco', columns: [{ label: 'Gracz' }, { label: 'Bilety', color: 'skill' }, { label: 'Młotki', color: 'forge', sort: -1 }],
+    rows: Array.from({ length: 150 }, (_, i) => [`@everyone **Gracz ${i}** z długą nazwą`, '5', '12 000']), requestId: 'request-0001', channelId: id(30), intro: 'Uwaga @everyone' };
   assert.deepEqual(await boss.post('send', list), { channel: 'raporty' });
-  assert.ok(state.posts.length > 1);
+  assert.equal(state.posts.length, 9);
   assert.equal(new Set(state.posts.map(post => post.nonce)).size, state.posts.length);
   for (const { message, nonce } of state.posts) {
     assert.deepEqual(message.allowed_mentions, { parse: [] });
-    assert.ok(message.embeds[0].description.length <= 4096 && nonce.length <= 25);
+    assert.ok(nonce.length <= 25 && message.files.length === 1 && message.files[0].data.subarray(1, 4).toString() === 'PNG');
+  }
+  // Where the bot may not attach files, the same list goes out as text with the sorted column first.
+  state.posts.length = 0; state.refuseFiles = true;
+  await boss.post('send', { ...list, requestId: 'request-0002' });
+  const texts = state.posts.filter(post => !post.message.files);
+  assert.ok(texts.length > 1);
+  assert.match(texts[0].message.embeds[0].description, /sortowanie: Młotki[^]*\*\*1\. everyone Gracz 0 z długą nazwą\*\* · Młotki: 12 000\n-# Bilety: 5/);
+  for (const { message } of texts) {
+    assert.deepEqual(message.allowed_mentions, { parse: [] });
+    assert.ok(message.embeds[0].description.length <= 4096);
     assert.doesNotMatch(message.embeds[0].description, /@everyone/);
   }
-  for (const wrong of [{ channelId: id(31) }, { channelId: 'x' }, { rows: [] }, { rows: [['za mało']] }]) await assert.rejects(boss.post('send', { ...list, ...wrong }), UserInputError);
+  for (const wrong of [{ channelId: id(31) }, { channelId: 'x' }, { rows: [] }, { rows: [['za mało']] }, { columns: [] }]) await assert.rejects(boss.post('send', { ...list, ...wrong }), UserInputError);
+});
+
+test('the picture of a list keeps the order, names the sorting and cannot be broken by names', () => {
+  const columns = [{ label: 'Gracz' }, { label: 'Razem', color: 'skill', sort: -1 }];
+  const rows = Array.from({ length: 50 }, (_, i) => [i ? `Gracz ${i}` : '<script>&𝕯𝖔𝖓🔥', `${50 - i}`]);
+  const images = listImages({ title: 'Lista', note: 'sortowanie: Razem, malejąco', columns, rows, shades: rows.map(() => [0, 40]), foot: ['Suma (50)', '1 275'] });
+  assert.equal(images.length, 3);
+  assert.match(images[0], /Lista \(1 z 3\)[^]*sortowanie: Razem, malejąco[^]*Razem ▼[^]*&#60;script&#62;&#38;Don[^]*Gracz 1</);
+  assert.doesNotMatch(images.join(''), /<script|🔥/);
+  assert.ok(!images[0].includes('Suma') && images[2].includes('Suma (50)'));
+  assert.deepEqual([...images.join('').matchAll(/>Gracz (\d+)</g)].map(match => Number(match[1])), Array.from({ length: 49 }, (_, i) => i + 1));
 });
 
 test('the weekly reset keeps a summary of the week and the changes', async t => {

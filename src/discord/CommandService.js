@@ -26,6 +26,12 @@ import { rankingSvg, reportPng } from './ReportImages.js';
 export class CommandService {
   /** Slash commands that open an Activity: command → screen. */
   static screens = { 'activity-data': 'dane', 'activity-reports': 'raporty', 'activity-management': 'zarzad' };
+  static launchDenied = 'Na tym kanale nie masz uprawnienia „Używanie aktywności”, więc Discord nie otworzy ekranu. Poproś administratora serwera, żeby włączył je w ustawieniach kanału (Uprawnienia → @everyone lub rola klanowa).';
+  /** Discord sends the player's rights in this very channel; without Use Embedded Activities it would only show its own unclear error. */
+  static mayLaunch(interaction) {
+    const rights = BigInt(interaction.member?.permissions ?? '0');
+    return (rights & 8n) !== 0n || (rights & 1n << 39n) !== 0n;
+  }
   constructor(database, reports, scoring, mobile = null, activityLinks = []) { this.activityLinks = activityLinks; this.database = database; this.reports = reports; this.scoring = scoring; this.orders = new WarOrders(database); this.mobile = mobile; this.selectedReports = new SelectedReport(); this.activity = new ActivityReport(undefined, database?.activityHistory); }
   reply(data, type = 4) {
     return { type, data: { ...(typeof data === 'string' ? { content: data } : data),
@@ -158,6 +164,7 @@ export class CommandService {
         if (!channel || (interaction.channel_id ?? interaction.channel?.id) !== channel) {
           return this.reply('Kuźnię otworzysz z aktualnego kanału gry.');
         }
+        if (!CommandService.mayLaunch(interaction)) return this.reply(CommandService.launchDenied);
         this.database.addLaunch(guildId, channel, userId, 'kuznia');
         return { type: 12 };
       }
@@ -167,6 +174,7 @@ export class CommandService {
         const channel = interaction.channel_id ?? interaction.channel?.id;
         if (!channel || !this.activityLinks.some(link => link.name === opened)) return this.reply('Ten ekran jest teraz wyłączony. Wpisz /start.');
         if (interaction.type === 2 && opened === 'zarzad') this.management(interaction);
+        if (!CommandService.mayLaunch(interaction)) return this.reply(CommandService.launchDenied);
         this.database.addLaunch(guildId, channel, userId, opened);
         return { type: 12 };
       }

@@ -5,7 +5,7 @@ const typed = ['Zasoby', 'Gracz wpisuje je sam w Activity „Moje dane” albo p
 const weekly = ['Kiedy znikają', 'Co tydzień po resecie gry wszyscy zaczynają od pustych pól.'];
 const tech = ['Bonusy', 'Technologia klanu z <code>/tech</code>. Gdy jest nieaktualna, wszystkie punkty są przekłamane.'];
 const listTips = manager => [['Sortowanie:', 'kliknij nagłówek kolumny. Drugie kliknięcie odwraca kolejność.'], ['Szukanie:', 'wpisz kawałek nazwy gracza.'], ['Filtr:', 'pokaż na przykład tylko tych, którzy czekają na aktualizację.'], ['Widok:', 'ukryj zbędne kolumny, wyłącz kolory albo skopiuj tabelę do Excela.'], ['Karta gracza:', 'kliknij wiersz. Możesz tam porównać dwie osoby.'], ['Szeroka tabela:', 'na telefonie przesuń ją palcem w bok. Nazwa zostaje na miejscu.'],
-  manager && ['Chorągiewka ⚑:', 'oznacza gracza jako podejrzanego. Widzi to tylko zarząd.'], manager && ['Publikuj:', 'zaznacz wiersze, wybierz kanał i sprawdź podgląd. Bez zaznaczenia pójdzie cała lista, którą widzisz.']];
+  manager && ['Chorągiewka ⚑:', 'oznacza gracza jako podejrzanego. Widzi to tylko zarząd.'], manager && ['Publikuj:', 'wysyła na kanał obrazek tabeli: z Twoim filtrem, sortowaniem i widocznymi kolumnami. Zaznacz wiersze, jeśli mają pójść tylko wybrani.']];
 const table = (manager, o) => ({ ...o, use: steps([...(o.extra ?? []), ...listTips(manager)]) });
 
 const screens = {

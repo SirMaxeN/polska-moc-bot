@@ -184,10 +184,13 @@ test('the private menu opens the reports in place and always leads back', async 
 
 test('an Activity button opens the Activity without a public link and remembers its screen for a moment', async t => {
   const { db, service } = open(t);
-  const press = custom_id => service.handle({ type: 3, guild_id: guild, channel_id: first, data: { custom_id }, member: { user: { id: '11', username: 'x' }, permissions: '0', roles: [] } });
+  const press = (custom_id, permissions = String(1n << 39n)) => service.handle({ type: 3, guild_id: guild, channel_id: first, data: { custom_id }, member: { user: { id: '11', username: 'x' }, permissions, roles: [] } });
   assert.deepEqual(await press('activity:raporty'), { type: 12 });
   assert.equal(db.takeLaunch(guild, second), null);
   assert.equal(db.takeLaunch(guild, first), 'raporty');
+  assert.equal(db.takeLaunch(guild, first), null);
+  // A channel that forbids Activities: the bot says what is missing instead of Discord's unclear error.
+  assert.match((await press('activity:raporty', '1024')).data.content, /Używanie aktywności/);
   assert.equal(db.takeLaunch(guild, first), null);
   assert.match((await press('activity:zarzad')).data.content, /wyłączony/);
   assert.equal(db.takeLaunch(guild, first), null);
@@ -201,7 +204,7 @@ test('every Activity has a command and the management one refuses other players'
   const { CommandService } = await import('../src/discord/CommandService.js');
   const { db, service } = open(t);
   service.activityLinks = ['raporty', 'dane', 'zarzad'].map(name => ({ name }));
-  const run = (name, permissions = '0') => service.handle({ type: 2, guild_id: guild, channel_id: first, data: { name }, member: { user: { id: '11', username: 'x' }, permissions, roles: [] } });
+  const run = (name, permissions = String(1n << 39n)) => service.handle({ type: 2, guild_id: guild, channel_id: first, data: { name }, member: { user: { id: '11', username: 'x' }, permissions, roles: [] } });
   const registered = CommandRegistrar.definitions().map(command => command.name);
   for (const [name, screen] of Object.entries(CommandService.screens)) {
     assert.ok(registered.includes(name), name);

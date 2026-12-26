@@ -1,3 +1,5 @@
+import { discordMessageBody } from '../http/DiscordMessageBody.js';
+
 const api = 'https://discord.com/api/v10';
 const administrator = 8n, viewChannel = 1024n, sendMessages = 2048n, embedLinks = 16384n, mentionEveryone = 131072n;
 
@@ -80,7 +82,16 @@ export class GuildDirectory {
 
   /** Sends a message as the bot. The nonce makes a repeated request harmless. */
   async post(channelId, message, nonce) {
-    return this.request(`${api}/channels/${channelId}/messages`, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10000),
-      headers: { Authorization: `Bot ${this.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ ...message, ...(nonce ? { nonce, enforce_nonce: true } : {}) }) });
+    const send = () => {
+      const { headers, body } = discordMessageBody({ ...message, ...(nonce ? { nonce, enforce_nonce: true } : {}) });
+      return this.request(`${api}/channels/${channelId}/messages`, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15000), headers: { Authorization: `Bot ${this.token}`, ...headers }, body });
+    };
+    const response = await send();
+    if (response.status !== 429) return response;
+    // A long list has several messages; Discord asks for a short break after five.
+    const wait = Number((await response.json().catch(() => ({}))).retry_after);
+    if (!(wait >= 0 && wait <= 6)) return response;
+    await new Promise(resolve => setTimeout(resolve, wait * 1000 + 50));
+    return send();
   }
 }
