@@ -96,7 +96,7 @@ Every screen of the three Activities has a help button with the same parts: what
 
 ## The private menu
 
-`/start` shows "Formularz", "Raporty" and only the functions no Activity covers. The Zarząd panel is not there, also for management: it opens from its own channel. The two main buttons link to their Activity when it is configured in `activities.json`; until then they open the Discord form and the Discord report menu. "Edytuj koszty" and "Dodatkowe informacje" disappear once `dane` is configured, because its form contains them. When an Activity takes over another function, remove its button in `Navigation.start`.
+`/start` shows "Formularz", "Raporty" and only the functions no Activity covers. The Zarząd panel is not there, also for management: it opens from its own channel or with `/activity-management`. `/activity-data` and `/activity-reports` open the other two screens. The commands work like the buttons, without a public invitation. The two main buttons link to their Activity when it is configured in `activities.json`; until then they open the Discord form and the Discord report menu. "Edytuj koszty" and "Dodatkowe informacje" disappear once `dane` is configured, because its form contains them. When an Activity takes over another function, remove its button in `Navigation.start`.
 
 ## Moving everything to Activities
 

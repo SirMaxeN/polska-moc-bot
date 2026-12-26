@@ -58,6 +58,8 @@ Equivalent resource values: 9550, 9.55, 9,55, 9.55k and 9,55k. A comma or dot im
 
 Change the desired fields and submit the form. Blank fields preserve saved values; enter 0 to clear a resource. All fields are validated before writing. After spending resources, enter the remaining amounts. No automatic resource deduction is performed.
 
+`/activity-data`, `/activity-reports` and `/activity-management` open the Activities Moje dane, Raporty and Zarząd directly. The last one refuses everyone outside management.
+
 `/help` first explains the switched-on Activities (the management ones only to management) and then the commands: /start, direct resource entry, separate costs and the reports. With Raporty on, `/start` has no "Pokaż tech" button, because the reports show the clan technology; `/tech show` still works.
 
 ## Reports

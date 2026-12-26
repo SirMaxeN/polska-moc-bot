@@ -122,6 +122,27 @@ test('only management chooses the channels in /setup, and each kind keeps its ow
   assert.ok(db.clanPanel(guild, 'data'));
 });
 
+test('every channel button in /setup opens its panel, publishes, reposts and switches off', async t => {
+  const { db, service } = open(t), api = discord();
+  service.activityLinks = Object.entries({ raporty: 'Raporty', dane: 'Moje dane', zarzad: 'Zarząd' }).map(([name, label]) => ({ name, label, emoji: '👑' }));
+  const original = globalThis.fetch, token = process.env.DISCORD_BOT_TOKEN;
+  globalThis.fetch = api.request; process.env.DISCORD_BOT_TOKEN = 'token';
+  t.after(() => { globalThis.fetch = original; if (token === undefined) delete process.env.DISCORD_BOT_TOKEN; else process.env.DISCORD_BOT_TOKEN = token; });
+  const click = (custom_id, values) => service.handle({ id: 'click', type: 3, guild_id: guild, member: { user: { id: '11', username: 'Kowal' }, roles: [], permissions: '8' },
+    data: { custom_id, values, resolved: { channels: { [first]: { id: first, type: 0 } } } } });
+  const buttons = (await click('setup:11:home')).data.components.flatMap(row => row.components).map(button => button.custom_id).filter(id => id.includes(':panel-'));
+  assert.equal(buttons.length, Object.keys(ClanPanel.kinds).length);
+  for (const button of buttons) {
+    const kind = button.split('panel-')[1], panel = await click(button);
+    const saved = await (await click(panel.data.components[0].components[0].custom_id, [first])).complete();
+    assert.match(saved.content, /Opublikowano post/, kind);
+    assert.equal(db.clanPanel(guild, kind).channelId, first);
+    assert.match((await (await click(saved.components[1].components[0].custom_id)).complete()).content, /Opublikowano post/, kind);
+    await (await click(`setup:11:save-panel-${kind}`, [])).complete();
+    assert.equal(db.clanPanel(guild, kind), null);
+  }
+});
+
 test('every button of both posts works for an ordinary player', async t => {
   const { db, service } = open(t);
   const press = id => service.handle({ id: 'press', type: 3, guild_id: guild, member: { user: { id: '12', username: 'Gracz' }, roles: [], permissions: '0' }, data: { custom_id: id } });
@@ -173,6 +194,40 @@ test('an Activity button opens the Activity without a public link and remembers 
   db.addLaunch(guild, first, '11', 'raporty', 1000); db.addLaunch(guild, first, '12', 'dane', 2000);
   assert.equal(db.takeLaunch(guild, first, 3000), 'raporty');
   assert.equal(db.takeLaunch(guild, first, 2001 + Database.launchMs), null);
+});
+
+test('every Activity has a command and the management one refuses other players', async t => {
+  const { CommandRegistrar } = await import('../src/discord/CommandRegistrar.js');
+  const { CommandService } = await import('../src/discord/CommandService.js');
+  const { db, service } = open(t);
+  service.activityLinks = ['raporty', 'dane', 'zarzad'].map(name => ({ name }));
+  const run = (name, permissions = '0') => service.handle({ type: 2, guild_id: guild, channel_id: first, data: { name }, member: { user: { id: '11', username: 'x' }, permissions, roles: [] } });
+  const registered = CommandRegistrar.definitions().map(command => command.name);
+  for (const [name, screen] of Object.entries(CommandService.screens)) {
+    assert.ok(registered.includes(name), name);
+    assert.deepEqual(await run(name, '8'), { type: 12 });
+    assert.equal(db.takeLaunch(guild, first), screen);
+  }
+  assert.deepEqual(await run('activity-data'), { type: 12 });
+  db.takeLaunch(guild, first);
+  assert.match((await run('activity-management')).data.content, /zarządu/);
+  assert.equal(db.takeLaunch(guild, first), null);
+  service.activityLinks = [];
+  assert.match((await run('activity-reports')).data.content, /wyłączony/);
+});
+
+test('registering commands keeps the launch command that Discord made', async t => {
+  const { CommandRegistrar } = await import('../src/discord/CommandRegistrar.js');
+  const launch = { id: '9', type: 4, name: 'launch', handler: 2 };
+  let sent;
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    if (options.method !== 'PUT') return Response.json([launch, { id: '1', type: 1, name: 'old' }]);
+    sent = JSON.parse(options.body);
+    return Response.json(sent);
+  });
+  assert.equal(await new CommandRegistrar().register('1', 'token'), CommandRegistrar.definitions().length + 1);
+  assert.deepEqual(sent.at(-1), launch);
+  assert.ok(!sent.some(command => command.name === 'old'));
 });
 
 test('help explains the switched-on screens, keeps the commands and stays within Discord limits', async () => {

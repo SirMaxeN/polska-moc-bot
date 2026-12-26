@@ -22,6 +22,9 @@ export class CommandRegistrar {
       command('mobile', 'Connect or disconnect the Android resource scanner', [sub('pair', 'Generate a private one-time phone pairing code'), sub('revoke', 'Disconnect your phone from this server')]),
       command('delete', 'Remove selected players from this week', [], true),
       command('start', 'Open the player menu', []),
+      command('activity-data', 'Open the Activity for entering your resources and costs', []),
+      command('activity-reports', 'Open the clan reports Activity', []),
+      command('activity-management', 'Open the management panel Activity (management only)', []),
       command('import', 'Import your complete resources and costs from the scanner', [{ type: 3, name: 'dane', description: 'Paste the complete JSON payload copied by Botysław Skaner', required: true, max_length: 1024 }]),
       command('update', 'Open your private resource form', []),
       command('extra', 'Wpisz dodatkowe zasoby: fiolki, diamenty, skorupki i monety', []),
@@ -37,10 +40,12 @@ export class CommandRegistrar {
     if (!/^\d+$/.test(applicationId ?? '') || !token) throw new Error('Set DISCORD_APPLICATION_ID and DISCORD_BOT_TOKEN.');
     if (guildId && !/^\d+$/.test(guildId)) throw new Error('Invalid DISCORD_GUILD_ID.');
     const scope = guildId ? `guilds/${guildId}/` : '';
-    const result = await fetch(`https://discord.com/api/v10/applications/${applicationId}/${scope}commands`, {
-      method: 'PUT', headers: { Authorization: `Bot ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(CommandRegistrar.definitions()),
-      signal: AbortSignal.timeout(15000),
-    });
+    const url = `https://discord.com/api/v10/applications/${applicationId}/${scope}commands`, headers = { Authorization: `Bot ${token}`, 'Content-Type': 'application/json' };
+    // Discord made the command that launches the game (type 4) and refuses a list without it, so it goes back as it is.
+    const current = await fetch(url, { headers, signal: AbortSignal.timeout(15000) });
+    if (!current.ok) throw new Error(`Discord command list failed (HTTP ${current.status}).`);
+    const launch = (await current.json()).filter(command => command.type === 4);
+    const result = await fetch(url, { method: 'PUT', headers, body: JSON.stringify([...CommandRegistrar.definitions(), ...launch]), signal: AbortSignal.timeout(15000) });
     if (!result.ok) throw new Error(`Discord command registration failed (HTTP ${result.status}).`);
     return (await result.json()).length;
   }

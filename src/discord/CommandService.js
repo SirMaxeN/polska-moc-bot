@@ -24,6 +24,8 @@ import { RecordScreenshots } from './RecordScreenshots.js';
 import { rankingSvg, reportPng } from './ReportImages.js';
 
 export class CommandService {
+  /** Slash commands that open an Activity: command → screen. */
+  static screens = { 'activity-data': 'dane', 'activity-reports': 'raporty', 'activity-management': 'zarzad' };
   constructor(database, reports, scoring, mobile = null, activityLinks = []) { this.activityLinks = activityLinks; this.database = database; this.reports = reports; this.scoring = scoring; this.orders = new WarOrders(database); this.mobile = mobile; this.selectedReports = new SelectedReport(); this.activity = new ActivityReport(undefined, database?.activityHistory); }
   reply(data, type = 4) {
     return { type, data: { ...(typeof data === 'string' ? { content: data } : data),
@@ -159,10 +161,13 @@ export class CommandService {
         this.database.addLaunch(guildId, channel, userId, 'kuznia');
         return { type: 12 };
       }
-      if (interaction.type === 3 && interaction.data?.custom_id?.startsWith('activity:')) {
-        const screen = interaction.data.custom_id.slice(9), channel = interaction.channel_id ?? interaction.channel?.id;
-        if (!channel || !this.activityLinks.some(link => link.name === screen)) return this.reply('Ten ekran jest teraz wyłączony. Wpisz /start.');
-        this.database.addLaunch(guildId, channel, userId, screen);
+      const opened = interaction.type === 2 ? CommandService.screens[interaction.data?.name]
+        : interaction.type === 3 && interaction.data?.custom_id?.startsWith('activity:') ? interaction.data.custom_id.slice(9) : null;
+      if (opened) {
+        const channel = interaction.channel_id ?? interaction.channel?.id;
+        if (!channel || !this.activityLinks.some(link => link.name === opened)) return this.reply('Ten ekran jest teraz wyłączony. Wpisz /start.');
+        if (interaction.type === 2 && opened === 'zarzad') this.management(interaction);
+        this.database.addLaunch(guildId, channel, userId, opened);
         return { type: 12 };
       }
       if (interaction.type === 2 && interaction.data?.name === 'panel') {
@@ -422,7 +427,7 @@ export class CommandService {
             return this.reply(ServerSetup.forgeChampionPanel(userId, guildId, this.database, now, notice), 7);
           }
           if (action === 'forge-channel') return this.reply(ServerSetup.forgeChannelPanel(userId, guildId, this.database), 7);
-          const [, panelAction, panelKind] = /^(|save-|repost-)panel-(reports|data)$/.exec(action) ?? [];
+          const [, panelAction, panelKind] = new RegExp(`^(|save-|repost-)panel-(${Object.keys(ClanPanel.kinds).join('|')})$`).exec(action) ?? [];
           if (panelAction === '') return this.reply(ServerSetup.clanPanel(userId, guildId, this.database, panelKind), 7);
           if (panelAction === 'repost-') {
             const panel = this.database.clanPanel(guildId, panelKind);

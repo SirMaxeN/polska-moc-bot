@@ -6,10 +6,10 @@ export class PlayerHelp {
     const on = name => links.some(link => link.name === name);
     return [
       '**🏠 Wpisz /start** i kliknij przycisk. Ekran otworzy się w Discordzie, na komputerze i na telefonie.',
-      on('dane') && '**✏️ Formularz: Twoje dane**\nWszystko w jednym miejscu: bilety, klucze, młotki, zwierzaki, jajka, skorupki, fiolki, diamenty, monety i koszty przywołań. Wpisz liczby i zapisz. Zrób to zawsze, gdy coś wydasz albo zdobędziesz.',
-      on('raporty') && '**📊 Raporty: cały klan w tabelach i na wykresach**\nSą tu zasoby, punkty na każdy dzień wojny, aktualizacje, wzniesienia, wyścig, ranking i lista wojenna. Kliknij nagłówek kolumny, aby posortować, albo wpisz nick w wyszukiwarkę. **Technologia klanu** jest w zakładce Dodatkowe informacje. Tu się tylko czyta.',
+      on('dane') && '**✏️ Formularz: Twoje dane** (/activity-data)\nWszystko w jednym miejscu: bilety, klucze, młotki, zwierzaki, jajka, skorupki, fiolki, diamenty, monety i koszty przywołań. Wpisz liczby i zapisz. Zrób to zawsze, gdy coś wydasz albo zdobędziesz.',
+      on('raporty') && '**📊 Raporty: cały klan w tabelach i na wykresach** (/activity-reports)\nSą tu zasoby, punkty na każdy dzień wojny, aktualizacje, wzniesienia, wyścig, ranking i lista wojenna. Kliknij nagłówek kolumny, aby posortować, albo wpisz nick w wyszukiwarkę. **Technologia klanu** jest w zakładce Dodatkowe informacje. Tu się tylko czyta.',
       on('raporty') && manager && '**⚔️ Raporty dla zarządu**\nW zakładce Wojna układasz walki i publikujesz niedzielną listę: po skanie czeka ona jako szkic i **nie opublikuje się sama**. Masz też zakładkę Podejrzani i wysyłanie list na wybrany kanał.',
-      on('zarzad') && manager && '**👑 Zarząd (przycisk na kanale zarządu)**\nRozkazy, brakujące aktualizacje, technologia i usuwanie graczy. Ustawienia bota zmienia tylko administrator serwera.',
+      on('zarzad') && manager && '**👑 Zarząd** (/activity-management albo przycisk na kanale zarządu)\nRozkazy, brakujące aktualizacje, technologia i usuwanie graczy. Ustawienia bota zmienia tylko administrator serwera.',
       '**❓ Nie wiesz, co widzisz?** Każdy ekran ma własny przycisk pomocy z przykładami.',
     ].filter(Boolean).join('\n\n');
   }
