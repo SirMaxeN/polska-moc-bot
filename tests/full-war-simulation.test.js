@@ -23,6 +23,12 @@ test('legacy profiles missing a space keep the unique roster name',()=>{
  b.ours[1].name='GumowyPrzetyk';
  assert.throws(()=>validateProfiles(b.profiles.ours,b.ours,now),/Gumowy Przetyk.*nick/);
 });
+test('skills added in the 2026-12-21 game version are accepted',()=>{
+ for(const type of ['RISING_BLADES','BARREL_ROLL','GHOST_RUSH','STOMP','FIRING_SQUAD','INFINITE_RENEWAL','DEATH_STAR','GIANT_FORGE','ETERNAL_LEAVES']) {
+  const b=fixture();b.profiles.ours[0].skills=[{type,level:3}];
+  assert.equal(validateProfiles(b.profiles.ours,b.ours,now)[0].skills[0].type,type);
+ }
+});
 test('rejected profiles identify the roster member and the failed field',()=>{
  const b=fixture();
  b.profiles.ours[1].health=0;
