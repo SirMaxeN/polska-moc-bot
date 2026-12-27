@@ -101,6 +101,25 @@ export async function start(run, unsaved = () => false) {
 }
 
 let toastTimer;
+/** Discord may block the clipboard inside an Activity; the older way still works in some of its apps. */
+export async function copy(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch { /* fall through */ }
+  const area = Object.assign(document.createElement('textarea'), { value: text });
+  // Everything outside an open window is inert, so the text has to be selected inside it.
+  (document.querySelector('dialog[open]') ?? document.body).append(area);
+  area.style.cssText = 'position:fixed;top:0;opacity:0';
+  const before = document.activeElement;
+  area.focus({ preventScroll: true });
+  area.select();
+  // A text field changes some line breaks, so the exact text is handed over here.
+  const exact = event => { event.clipboardData.setData('text/plain', text); event.preventDefault(); };
+  document.addEventListener('copy', exact, { once: true });
+  const done = document.execCommand('copy');
+  document.removeEventListener('copy', exact);
+  area.remove();
+  before?.focus({ preventScroll: true });
+  return done;
+}
 export function toast(text, bad = false) {
   const box = document.querySelector('#toast');
   box.textContent = text;

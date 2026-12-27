@@ -58,7 +58,8 @@ Once `raporty` is configured, a Sunday scan is saved as a draft (`war_drafts`) a
 
 - Manual changes: give a player a chosen rival, exclude a player, skip a rival. Players who share a rival are marked red. `src/domain/WarEdits.js` pairs the rest around those choices; the page and the server use the same code.
 - The page keeps unpublished changes on the device and sends only the choices, never a finished plan. The server validates them.
-- Publishing names the scan and the version the person was looking at. When either changed in the meantime it is refused, so two people cannot overwrite each other. The `@everyone` message is optional.
+- Publishing names the scan and the version the person was looking at. When either changed in the meantime it is refused, so two people cannot overwrite each other. Sending the list to the reminder channel and the `@everyone` ping are separate choices; without the ping the messages are silent. Management can add its own text above the list (up to 500 characters). An unchanged list can be published again.
+- "Kopiuj do gry" splits the published list into messages of at most 280 characters for the in-game chat, with the same code as `/copy war-list` (`WarReport.packPairs`). On Windows the button copies a lone CR per line, because the game shows CR+LF as two breaks; text copied by hand from Discord still has both.
 - A newer scan is a draft again and keeps the choices whose players and rivals are still on the lists.
 - Still to do: the scanner app must say "draft saved" instead of "list published", and the bot does not yet remind management about an unpublished draft.
 

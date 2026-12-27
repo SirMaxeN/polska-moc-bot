@@ -8,6 +8,7 @@ import { battleWindow,matchWar } from '../src/domain/WarPreparation.js';
 import { Database } from '../src/storage/Database.js';
 import { WarCalendar } from '../src/domain/WarCalendar.js';
 import { WarAnnouncement } from '../src/discord/WarAnnouncement.js';
+import { WarReport } from '../src/discord/WarReport.js';
 import { WarLists } from '../src/http/WarLists.js';
 import { MobileSync } from '../src/http/MobileSync.js';
 import { ScoringService } from '../src/domain/ScoringService.js';
@@ -233,8 +234,12 @@ test('/copy war-list: only the official list, whole players only, each message a
  lists.save(device,{request_id:randomUUID(),war_day:'2026-11-08',observed_at:new Date(now).toISOString(),ours,enemies,our_count:50,enemy_count:50,own_bonus:{damage:0,health:0},enemy_bonus:{damage:0,health:0}});
  const copy=lists.copy('g');
  assert.ok(copy.chunks.length>1);
- for(const chunk of copy.chunks){assert.ok(chunk.length<=280,String(chunk.length));for(const line of chunk.split('\n'))assert.match(line,/^Gracz_\d+_x* → (Rywal_\d+|rezerwa)$/);}
+ for(const chunk of copy.chunks){assert.ok(chunk.length<=280,String(chunk.length));assert.doesNotMatch(chunk,/\r|\n\n/,'exactly one line break between players');for(const line of chunk.split('\n'))assert.match(line,/^Gracz_\d+_x* → (Rywal_\d+|rezerwa)$/);}
  assert.equal(copy.chunks.join('\n').split('\n').length,50,'every player exactly once');
+ const pictures=WarReport.pictures(lists.official('g'));
+ assert.equal(pictures.length,3);
+ for(const {name} of ours)assert.equal(pictures.filter(svg=>svg.includes(`>${name}<`)).length,1);
+ for(const svg of pictures)assert.ok(Number(/width="(\d+)"/.exec(svg)[1])<=700,'readable on a phone');
 });
 
 test('the @everyone announcement is followed by the list pages',async t=>{
@@ -246,9 +251,15 @@ test('the @everyone announcement is followed by the list pages',async t=>{
  };
  db.setReminderChannel('900000000000000000','800000000000000000');
  const announcer=new WarAnnouncement(db,'token',{request,logger:{error(){}}});
- assert.equal(await announcer.send('900000000000000000','2026-11-08',null,[{embeds:[{description:'strona 1'}]},{embeds:[{description:'strona 2'}]}]),true);
- assert.equal(calls.length,3);assert.match(calls[0].payload.content,/^@everyone/);
- assert.equal(calls[1].payload.embeds[0].description,'strona 1');
- assert.equal(calls[1].file.name,'lista-wojenna.png');assert.equal(calls[1].file.type,'image/png');
+ assert.equal(await announcer.send('900000000000000000','2026-11-08',null,[{picture:'<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>'},{picture:'not a picture'},{embeds:[{description:'strona 1'}]}]),true);
+ assert.equal(calls.length,3,'a picture that cannot be drawn is left out');assert.match(calls[0].payload.content,/^@everyone/);
+ assert.equal(calls[2].payload.embeds[0].description,'strona 1');
+ assert.equal(calls[1].file.name,'lista-wojenna-1.png');assert.equal(calls[1].file.type,'image/png');
  assert.equal(calls[2].file,null);assert.equal(new Set(calls.map(c=>c.payload.nonce)).size,3);
+ // Silent: no mention at all, no sound, and management's own text under the headline.
+ calls.length=0;
+ assert.equal(await announcer.send('900000000000000000','2026-11-08','id',[{embeds:[{description:'strona 1'}]}],{quiet:true,same:true,intro:'Gramy o 20'}),true);
+ assert.match(calls[0].payload.content,/^\*\*⚔️ Lista wojenna na tę wojnę jest gotowa!\*\*\nGramy o 20\n/);
+ for(const {payload} of calls)assert.equal(payload.flags&4096,4096);
+ assert.deepEqual(calls[0].payload.allowed_mentions,{parse:[]});assert.doesNotMatch(calls[0].payload.content,/@everyone/);
 });

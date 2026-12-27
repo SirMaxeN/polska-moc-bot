@@ -22,6 +22,7 @@ const sentAt = message => Number(((BigInt(message.id) >> 22n) + discordEpoch) / 
 const copiedAt = /^\*\*Autor:\*\* <@\d+> · <t:(\d+):f>/;
 const listedQuestions = 10;
 const previousAttempts = 3;
+const filedName = /^screen-(\d{1,20})\.\w+$/;
 
 /** Moves profile screenshots posted next to the records panel to the matching player's record. */
 export class RecordScreenshots {
@@ -54,7 +55,7 @@ export class RecordScreenshots {
     const links = questions.slice(0, listedQuestions).map(({ name, url }) => `[${name ? escapeVacationReason(name.slice(0, 40)) : 'bez nazwy'}](${url})`);
     return answer([
       `Gotowe. Do kartotek: **${filed}**. Do Rozmowy: **${moved}**.`,
-      compared ? `Zmienił się ekwipunek: **${changed}** z ${compared}. Szczegóły są w kartotekach.` : '',
+      compared ? `Zmiany u graczy: **${changed}** z ${compared}. Szczegóły są w kartotekach.` : '',
       questions.length ? `Czeka na odpowiedź: **${questions.length}** – ${links.join(', ')}${questions.length > links.length ? ' i inne' : ''}. `
         + 'Pytania są na tym kanale i odpowiedzieć może każdy, kto go widzi. Po odpowiedzi pytanie i screen znikają.' : '',
       failed ? `Nie udało się obsłużyć: **${failed}**. Spróbuj ponownie.` : '',
@@ -165,13 +166,19 @@ export class RecordScreenshots {
     // One record may keep several game accounts: "First/Second". Only screenshots of the same one are compared.
     const shared = names.some(name => name.includes('/'));
     const same = ({ name }) => !shared || nameSimilarity(after.name, name) >= 0.8;
-    let before = this.store.previousEquipment(threadId, after.takenAt).find(same);
-    try { before ??= await this.readPrevious(threadId, after.takenAt, same); }
-    catch (error) { this.logger.error('Previous screenshot was not read:', error.message); }
+    let before;
+    try { before = await this.readPrevious(threadId, after.takenAt, same); }
+    catch (error) {
+      this.logger.error('Previous screenshot was not read:', error.message);
+      before = this.store.previousEquipment(threadId, after.takenAt).find(same);
+    }
     return { before, after };
   }
 
-  /** Records older than this feature hold screenshots whose equipment was never read. */
+  /**
+   * The newest earlier screenshot that is still in the record, so everyone can check the comparison; a deleted one does not count.
+   * It is read again only when its stored reading is missing or older than the skills, pets and fairy.
+   */
   async readPrevious(threadId, takenAt, same) {
     const response = await this.discord(`/channels/${threadId}/messages?limit=100`, 'GET');
     if (!response.ok) throw new Error(`Read player record HTTP ${response.status}`);
@@ -179,11 +186,20 @@ export class RecordScreenshots {
       images: (message.attachments ?? []).filter(isImage) }))
       .filter(({ time, images }) => time < takenAt && images.length).sort((a, b) => b.time - a.time)
       .flatMap(({ time, images }) => images.map(image => ({ time, image })));
-    for (const { time, image } of earlier.slice(0, previousAttempts)) {
-      const { profile, name, equipment } = await this.reader.read(await this.download(image, 'png'));
-      if (!profile || !equipment) continue;
-      const found = { attachmentId: image.id, takenAt: time, name, equipment };
-      this.store.rememberEquipment({ ...found, threadId });
+    let attempts = 0;
+    for (const { time, image } of earlier) {
+      const id = filedName.exec(image.filename ?? '')?.[1] ?? image.id;
+      const stored = this.store.equipment(id);
+      let found = stored;
+      if (!stored?.equipment.skills) {
+        if (++attempts > previousAttempts) break;
+        const { profile, name, equipment } = await this.reader.read(await this.download(image, 'png'));
+        if (profile && equipment) {
+          found = { attachmentId: id, takenAt: time, name, equipment };
+          this.store.rememberEquipment({ ...found, threadId });
+        }
+      }
+      if (!found) continue;
       if (same(found)) return found;
     }
     return undefined;

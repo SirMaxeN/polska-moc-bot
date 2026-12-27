@@ -1,5 +1,5 @@
 import { Technology } from '../../src/domain/Technology.js';
-import { call, explain, start, toast } from '../shared/discord.js';
+import { call, copy, explain, start, toast } from '../shared/discord.js';
 import { when } from '../shared/format.js';
 import { initHelp } from '../shared/help.js';
 import { help } from './help.js';
@@ -210,16 +210,6 @@ document.addEventListener('change', e => { warChange(e, $('#view')); suspectChan
 document.addEventListener('pointermove', e => { const el = e.target.closest?.('[data-tip]'), tip = $('#tip'); tip.hidden = !el; if (!el) return; tip.textContent = el.dataset.tip; tip.style.left = `${Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 8)}px`; tip.style.top = `${Math.max(8, Math.min(e.clientY + 14, innerHeight - tip.offsetHeight - 8))}px`; });
 initHelp(() => help(state.tab === 'wojna' ? warScreen() : state.tab === 'dodatkowe' ? state.extra : state.tab, manager));
 
-/** Discord may block the clipboard inside an Activity; the older way still works in some of its apps. */
-async function copy(text) {
-  try { await navigator.clipboard.writeText(text); return true; } catch { /* fall through */ }
-  const area = Object.assign(document.createElement('textarea'), { value: text });
-  document.body.append(area);
-  area.select();
-  const done = document.execCommand('copy');
-  area.remove();
-  return done;
-}
 let loaded = 0;
 function accept(next) {
   load(next);

@@ -101,7 +101,8 @@ export class WarLists {
    this.database.db.prepare('DELETE FROM war_drafts WHERE guild_id=? AND war_day<?').run(guildId,day);
    this.database.db.prepare('DELETE FROM war_lists WHERE guild_id=? AND war_day=?').run(guildId,day);
    this.database.db.prepare('INSERT INTO war_lists VALUES(?,?,?,?,?,?)').run(guildId,day,request_id,userId,now,JSON.stringify({...payload,edits:checked}));
-   return {war_day:day,request_id,updated:!!old};
+   const before=old&&JSON.parse(old.payload),same=!!before&&before.request_id===payload.request_id&&JSON.stringify(before.edits??noEdits())===JSON.stringify(checked);
+   return {war_day:day,request_id,updated:!!old,same};
   });
  }
  /** Management: the current preview becomes this week's official list, on any day. */

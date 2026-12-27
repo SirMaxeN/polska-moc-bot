@@ -15,10 +15,10 @@ const [app, guild, channel] = ['900', '100', '200'];
 const json = (body, status = 200) => new Response(status === 204 ? null : JSON.stringify(body), { status });
 
 /** Equipment with every slot at level 10 and the same drawing, except the given slots. */
-const worn = (name, changes = {}) => ({ name, equipment: Object.fromEntries(equipmentSlots.map(slot => {
+const worn = (name, changes = {}) => ({ name, equipment: { skills: [], pets: [], fairy: [], ...Object.fromEntries(equipmentSlots.map(slot => {
   const { level = 10, drawing = 0 } = changes[slot] ?? {};
   return [slot, { level, icon: Buffer.alloc(339, drawing ? 0 : 200).toString('base64') }];
-})) });
+})) } });
 const panel = { id: '1050', type: 0, author: { id: app, bot: true }, components: [{ components: [{ custom_id: 'recruiting:open:10:20' }] }] };
 
 /** An in-memory Discord channel with threads; `names` maps attachment IDs to what the reader sees. */
@@ -46,7 +46,8 @@ function setup(t, names = {}) {
     if (!target) return world.threads.has('10') ? json({ parent_id: channel, owner_id: app, type: 11 }) : json({}, 404);
     if (target !== channel) {
       if (!world.threads.has(target)) return json({}, 404);
-      if (method === 'GET') return json(world.earlier.get(target) ?? []);
+      if (method === 'GET') return json([...(world.earlier.get(target) ?? []), ...world.threads.get(target).filter(post => post.sentFiles?.length).map((post, index) => ({
+        id: String(9000 + index), content: post.content, attachments: post.sentFiles.map(filename => ({ id: `9${index}`, filename, content_type: 'image/png', size: 9, width: 9, height: 9 })) }))]);
       world.threads.get(target).push(data);
       const reference = data.message_reference?.message_id;
       return json({ id: String(world.next++), ...(reference ? { message_reference: data.message_reference, message_snapshots: [{}] } : {}) });
@@ -314,10 +315,10 @@ test('the first sort compares with the newest screenshot already in the record, 
   world.earlier.set('1100', [old('1200', '60', '**Autor:** <@1> · <t:1420070000:f>'), old('1190', '61', '**Autor:** <@1> · <t:1420070100:f>'), old('1180', '99', 'x')]);
   const at = seconds => String(BigInt(seconds * 1000) << 22n);
   world.post(at(10), ['71']);
-  assert.match(await world.sort(':10:20'), /ekwipunek: \*\*1\*\* z 1/);
+  assert.match(await world.sort(':10:20'), /Zmiany u graczy: \*\*1\*\* z 1/);
   const [picture, note] = world.threads.get('1100');
   assert.match(picture.content, /22\.12 16:00$/);
-  assert.equal(note.content, '🛡️ **Zmiany w ekwipunku** od <t:1420070100:d>:\n• **Broń** 10 → 12');
+  assert.equal(note.content, '🛡️ **Zmiany** od <t:1420070100:d>:\n• **Broń** 10 → 12');
   assert.equal(note.flags, 4096);
   const posted = () => [...world.messages.values()].filter(message => message.content?.startsWith('🛡️'));
   assert.equal(posted().length, 0, 'changes are only in the records');
@@ -328,8 +329,14 @@ test('the first sort compares with the newest screenshot already in the record, 
   await world.sort(':10:20');
   assert.equal(world.reads, reads + 2, 'the remembered state is used');
   assert.match(world.threads.get('1100')[3].content, /\*\*Pierścień\*\* 🔁 10 → 7/);
-  assert.match(world.threads.get('1100')[5].content, /bez zmian w ekwipunku$/);
+  assert.match(world.threads.get('1100')[5].content, /bez zmian$/);
   assert.deepEqual(world.errors, []);
+  // Everything filed so far was deleted from the record, so the older screenshot in it counts again.
+  world.threads.set('1100', []);
+  world.post(at(40), ['73']);
+  world.store.db.prepare("DELETE FROM record_screenshots WHERE attachment_id='73'").run();
+  await world.sort(':10:20');
+  assert.match(world.threads.get('1100')[1].content, /od <t:1420070100:d>:\n• \*\*Pierścień\*\* 🔁 10 → 7\n• \*\*Broń\*\* 10 → 12$/);
 });
 
 test('accounts sharing one record are not compared with each other, and a failed comparison does not stop filing', async t => {
@@ -341,7 +348,7 @@ test('accounts sharing one record are not compared with each other, and a failed
   world.fail = (method, path) => method === 'GET' && path.includes('/1101/') ? 500 : 0;
   await world.sort();
   const texts = world.threads.get('1100').map(({ content }) => content).filter(content => content.startsWith('🛡️'));
-  assert.ok(texts.slice(0, 2).every(text => text === '🛡️ Nie mam wcześniejszego screena do porównania ekwipunku'), texts.join());
+  assert.ok(texts.slice(0, 2).every(text => text === '🛡️ Nie mam wcześniejszego screena do porównania'), texts.join());
   assert.match(texts[2], /\*\*Pas\*\* 10 → 11/);
   assert.equal(world.threads.get('1101').length, 2);
   assert.match(world.errors[0], /Previous screenshot was not read/);

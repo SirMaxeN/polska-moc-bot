@@ -1,5 +1,6 @@
 import { solveWar } from '../domain/WarEdits.js';
 import { warDaySixCeiling } from '../domain/WarDaySix.js';
+import { listImages } from './ListImage.js';
 /** Short war list. Probabilities are shown only for actual combat simulations; otherwise power. */
 export class WarReport {
  static TECH_POTIONS_PER_LEVEL=492;
@@ -38,7 +39,11 @@ export class WarReport {
   */
  static copyChunks(row,limit=280) {
   const {plan,reserve}=this.compute(row);
-  const lines=plan.assignments.map(a=>`${a.name} → ${reserve(a)?'rezerwa':a.main??'brak celu'}`.slice(0,limit));
+  return this.packPairs(plan.assignments.map(a=>({name:a.name,main:a.main,reserve:reserve(a)})),limit);
+ }
+ /** The same packing for the reports page, which has the pairs already. */
+ static packPairs(pairs,limit=280) {
+  const lines=pairs.map(a=>`${a.name} → ${a.reserve?'rezerwa':a.main??'brak celu'}`.slice(0,limit));
   const chunks=[];let current='';
   for(const line of lines) {
    if(current&&current.length+1+line.length>limit){chunks.push(current);current='';}
@@ -46,6 +51,33 @@ export class WarReport {
   }
   if(current)chunks.push(current);
   return chunks;
+ }
+ static percent(x) { return x>0&&x<.01?'<1%':x>.99&&x<1?'>99%':`${WarReport.number(x*100,0)}%`; }
+ /** The chance of a pair: simulated when known, otherwise the difference in power with bonuses. */
+ static odds(p,simulated) {
+  const allies=new Map(p.ours.map(x=>[x.name,x])),enemies=new Map(p.enemies.map(x=>[x.name,x]));
+  const boost=b=>Math.sqrt((1+b.damage/100)*(1+b.health/100));
+  const ownBoost=boost(p.own_bonus),enemyBoost=boost(p.enemy_bonus);
+  const percent=WarReport.percent;
+  return (player,name)=>{
+   const m=simulated?player.matchups?.find(x=>x.name===name):null;
+   if(m&&!m.error) {
+    const trials=Number.isInteger(m.trials)&&(m.probability===0||m.probability===1)?` · ${m.wins}/${m.trials}`:'';
+    return {text:percent(m.probability)+trials,short:percent(m.probability),good:m.probability>.5,source:'sim',probability:m.probability};
+   }
+   const ratio=(allies.get(player.name).power*ownBoost)/(enemies.get(name).power*enemyBoost);
+   const text=`moc ${ratio>=1?'+':''}${this.number((ratio-1)*100,0)}%`;
+   return {text,short:text,good:ratio>=1,source:'power'};
+  };
+ }
+ /** The pairs as pictures for the channel: three columns only, so the letters stay large on a phone. */
+ static pictures(row) {
+  const {p,plan,simulated,reserve}=this.compute(row),odds=this.odds(p,simulated);
+  const pairs=plan.assignments.map(a=>({a,chance:a.main&&!reserve(a)?odds(a,a.main):null}));
+  return listImages({title:`Lista wojenna · ${row.war_day}`,note:'Zielone pole: przewaga. Zapasowe cele są w tekście pod obrazkami.',
+   columns:[{label:'Gracz'},{label:'Przeciwnik'},{label:'Szansa',color:'dungeon'}],
+   rows:pairs.map(({a,chance})=>[a.name,reserve(a)?'rezerwa':a.main??'brak celu',chance?.short??'–']),
+   shades:pairs.map(({chance})=>[0,0,chance?.good?45:0])});
  }
  /** Every page of the official list as plain messages (no buttons) for the channel post after the ping. */
  static channelMessages(row) {
@@ -75,19 +107,7 @@ export class WarReport {
  static render(row,userId,page=0,testMode=false) {
   const clean=this.clean;
   const {p,plan,simulated,tooStrong,skip,reserve,bestByEnemy}=this.compute(row);
-  const allies=new Map(p.ours.map(x=>[x.name,x])),enemies=new Map(p.enemies.map(x=>[x.name,x]));
-  const boost=b=>Math.sqrt((1+b.damage/100)*(1+b.health/100));
-  const ownBoost=boost(p.own_bonus),enemyBoost=boost(p.enemy_bonus);
-  const percent=x=>x>0&&x<.01?'<1%':x>.99&&x<1?'>99%':`${this.number(x*100,0)}%`;
-  const odds=(player,name)=>{
-   const m=simulated?player.matchups?.find(x=>x.name===name):null;
-   if(m&&!m.error) {
-    const trials=Number.isInteger(m.trials)&&(m.probability===0||m.probability===1)?` · ${m.wins}/${m.trials}`:'';
-    return {text:percent(m.probability)+trials,good:m.probability>.5,source:'sim',probability:m.probability};
-   }
-   const ratio=(allies.get(player.name).power*ownBoost)/(enemies.get(name).power*enemyBoost);
-   return {text:`moc ${ratio>=1?'+':''}${this.number((ratio-1)*100,0)}%`,good:ratio>=1,source:'power'};
-  };
+  const percent=WarReport.percent,odds=this.odds(p,simulated);
   const winnable=(assignment,limit,includeMain=false)=> (assignment.matchups??[])
    .filter(m=>!m.error&&m.probability>0&&!skip.has(m.name)&&(includeMain||m.name!==assignment.main))
    .sort((x,y)=>y.probability-x.probability||x.name.localeCompare(y.name)).slice(0,limit)

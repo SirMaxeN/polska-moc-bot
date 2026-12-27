@@ -94,6 +94,11 @@ test('a Sunday scan waits as a draft and management publishes it with its own ch
   await assert.rejects(as(manager).post('war/publish', { base: draft.base, published: null, edits }), /zmieniła się w międzyczasie/);
   await as(manager).post('war/publish', { base: draft.base, published: published.published.id, edits: { pins: [], out: [], skip: [] }, ping: false });
   assert.equal(state.announced.length, 1);
+  // The same list once more, this time on the channel but without a ping.
+  const again = await as(manager).post('war/publish', { base: draft.base, published: lists.official(guildId).request_id, edits: { pins: [], out: [], skip: [] }, post: true, ping: false, intro: ' Bądźcie o 20\nDzięki ' });
+  assert.deepEqual([again.posted, again.notified, state.announced.length], [true, false, 2]);
+  assert.deepEqual(state.announced[1][4], { quiet: true, same: true, intro: 'Bądźcie o 20\nDzięki' });
+  assert.deepEqual(state.announced[0][4], { quiet: false, same: false, intro: '' });
   assert.equal(WarReport.compute(lists.official(guildId)).plan.assignments.length, 3);
   // A newer scan is again a draft and keeps the choices that still make sense.
   await as(manager).post('war/publish', { base: draft.base, published: lists.official(guildId).request_id, edits, ping: false });

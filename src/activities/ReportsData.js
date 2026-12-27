@@ -156,11 +156,14 @@ export class ReportsData {
   }
 
   async publishWar({ guildId, userId }, body) {
+    const note = text(body.intro, 500);
     let result;
     try { result = this.lists.publish(guildId, userId, { base: body.base, published: body.published ?? null, edits: body.edits }); }
     catch (error) { throw new UserInputError(error.message); }
-    const notified = body.ping === true && !!await this.mobile.announcer?.send(guildId, result.war_day, result.updated ? result.request_id : null, this.mobile.listMessages(guildId));
-    return { war: this.war(guildId, 'now', true), notified };
+    // Sending to the channel and pinging everybody are separate choices; a ping needs the message.
+    const ping = body.ping === true, wanted = ping || body.post === true;
+    const posted = wanted && !!await this.mobile.announcer?.send(guildId, result.war_day, result.updated ? result.request_id : null, this.mobile.listMessages(guildId), { quiet: !ping, same: result.same, intro: note });
+    return { war: this.war(guildId, 'now', true), posted, notified: ping && posted, channel: !!this.database.reminderChannel(guildId) };
   }
 
   /** Discord members by id; people known only from the game (war lists, ranking) as "gra:<name>". */

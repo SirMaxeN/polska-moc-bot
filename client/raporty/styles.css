@@ -112,3 +112,6 @@ header .helpbtn{flex:none}@media(max-width:760px){header{gap:.45rem}.helpbtn{min
 @media(max-height:500px){.cols>div{max-height:calc(100dvh - 6.5rem)}}
 @media(max-width:400px){#filter{flex-basis:7.5rem;padding-inline:.5rem}#cols{padding-inline:.45rem}.count{padding-inline:.3rem}}
 @media(max-width:350px){.tools:not(.stay){flex-wrap:wrap}.tools:not(.stay) input[type=search]{flex:1 1 100%;width:100%}#filter{flex:1}}
+.gameparts{list-style:none;margin:0;padding:0;display:grid;gap:.6rem}.gameparts li{background:var(--raised);border-radius:8px;padding:.6rem .7rem}.gameparts li>div{display:flex;justify-content:space-between;align-items:center;gap:.6rem}.gameparts .btn{min-height:44px;min-width:7.5rem}.gameparts pre{margin:.5rem 0 0;font:inherit;font-size:.88rem;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text}
+.btn.game{background:#1f6fc4;border-color:#1f6fc4;color:#fff;font-weight:650}.war+.pubbar .btn{min-height:46px;padding-inline:1.1rem}
+@media(max-width:760px){.war+.pubbar{flex-wrap:wrap}.war+.pubbar>div{flex:1 1 100%}.war+.pubbar .btn{flex:1 1 auto;padding-inline:.6rem;white-space:nowrap}}

@@ -174,9 +174,9 @@ export class MobileSync {
     return result;
   }
 
-  /** The official list as channel messages for the announcement (empty if it cannot be rendered). */
+  /** The official list for the announcement: pictures (`{ picture: svg }`) first, then the text messages (empty if it cannot be rendered). */
   listMessages(guildId) {
-    try { const row = this.warLists.official(guildId); return row ? WarReport.channelMessages(row) : []; }
+    try { const row = this.warLists.official(guildId); return row ? [...WarReport.pictures(row).map(picture => ({ picture })), ...WarReport.channelMessages(row)] : []; }
     catch { return []; }
   }
 

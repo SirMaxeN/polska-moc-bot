@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { gunzipSync } from 'node:zlib';
-import { equipmentArea, equipmentWidth, parseDigits, readEquipment } from './Equipment.js';
+import { companionArea, equipmentArea, equipmentWidth, parseDigits, readCompanions, readEquipment } from './Equipment.js';
 import { hasBattleScene, letterImage, locatePanel, nameArea, nameLetters, panelWidth } from './ProfileImage.js';
 
 // Deployment copies the few needed package files into assets; the host has no node_modules of ours.
@@ -43,7 +43,8 @@ function pixels(Resvg, { href, width, height }, area, scale) {
 /** Only for a real profile window: at least one level must be readable. */
 function equipment({ Resvg, digits }, source, panel) {
   const found = readEquipment(pixels(Resvg, source, equipmentArea(panel), equipmentWidth / panel.width), digits);
-  return Object.values(found).some(({ level }) => level > 0) ? { equipment: found } : {};
+  if (!Object.values(found).some(({ level }) => level > 0)) return {};
+  return { equipment: { ...found, ...readCompanions(pixels(Resvg, source, companionArea(panel), equipmentWidth / panel.width), digits) } };
 }
 
 function read(engine, png) {

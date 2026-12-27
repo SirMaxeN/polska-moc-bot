@@ -5,10 +5,6 @@ const require = createRequire(import.meta.url);
 const width = 900;
 const limit = 4 * 1024 * 1024;
 const fontNames = ['LiberationSans-Regular.ttf', 'LiberationSans-Bold.ttf'];
-const warLabels = new Map([
-  ['🟢', 'Przewaga'], ['🟡', 'Szansa ≤50%'], ['⚖️', 'Według mocy'],
-  ['🟠', 'Wspólny cel'], ['🔴', 'Bez celu'], ['🔁', 'Rezerwa'],
-]);
 const colors = ['#ffcf83', '#d6e1eb', '#e8a27e'];
 const movementColors = { '↑': '#7fe0a8', '↓': '#ff8895', '=': '#aebccc', N: '#90c6ff' };
 let renderer;
@@ -66,49 +62,6 @@ export function rankingSvg({ clan, date, label, rows }) {
     y += height + 5;
   }
   return page('Ranking klanu', `${clan} · ${label} · ${date}`, body, y + 27, '#ffb875');
-}
-
-function plain(line) {
-  // Discord markup is unnecessary inside the graphic. Keep the report's wording and values.
-  return line.replace(/\*\*/g, '').replace(/\\([\[\]])/g, '$1')
-    .replace(/ · alt: /g, '\nAlternatywy: ')
-    .replace(/ · (cele z szansą|dobij): /g, '\n$1: ')
-    .replace(/💎/gu, 'diamentów')
-    .replace(/⚔️/gu, ' obrażenia ').replace(/❤️/gu, ' zdrowie ')
-    .replace(/[\p{Extended_Pictographic}\uFE0F]/gu, '').trim();
-}
-
-export function warSvg(pages) {
-  const source = pages.flatMap(({ embeds }) => embeds.flatMap(embed => embed.description.split('\n'))).filter(line => line.trim());
-  const groups = [
-    { title: 'Technologia i podsumowanie przydziałów', lines: [] },
-    { title: 'Przydziały · nasz gracz → przeciwnik', lines: [] },
-    { title: 'Maksymalny potencjał dnia 6', lines: [] },
-  ];
-  let group = 0;
-  for (const line of source) {
-    if (line.startsWith('🧮')) group = 2;
-    const status = [...warLabels].find(([icon]) => line.startsWith(icon + ' **') && line.includes(' → '));
-    if (status) group = 1;
-    groups[group].lines.push({ value: plain(line), status: status?.[1] });
-  }
-  let body = '';
-  let y = 172;
-  for (const { title, lines } of groups) {
-    if (!lines.length) continue;
-    body += text(40, y + 26, title, 27, '#fff0dd', true);
-    y += 42;
-    for (const [index, { value, status }] of lines.entries()) {
-      const parts = value.split('\n').flatMap((line, i) => wrap(i === 0 && status ? status + ' · ' + line : line, status ? 60 : 72));
-      const height = 19 + parts.length * 25;
-      body += box(33, y, 834, height, index % 2 ? '#171f29' : '#24232f');
-      if (status) body += box(42, y + 8, 4, height - 16, status === 'Przewaga' ? '#8ee1bb' : '#e98c9a', 2);
-      for (const [i, line] of parts.entries()) body += text(55, y + 25 + i * 25, line, status && i === 0 ? 22 : 19, '#ece4e9', !!status && i === 0);
-      y += height + 5;
-    }
-    y += 18;
-  }
-  return page('Lista wojenna', pages[0].embeds[0].title?.replace(/^⚔️\s*/u, '') ?? '', body, y + 12, '#ec788b');
 }
 
 async function loadRenderer() {

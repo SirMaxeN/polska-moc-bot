@@ -1,7 +1,7 @@
 import { WarReport } from '../../src/discord/WarReport.js';
 import { warDaySixCeiling } from '../../src/domain/WarDaySix.js';
 import { noEdits, solveWar, unpackFights, warOutcome } from '../../src/domain/WarEdits.js';
-import { call, explain, toast } from '../shared/discord.js';
+import { call, copy, explain, toast } from '../shared/discord.js';
 import { when } from '../shared/format.js';
 import { data, esc, fmt, identify, manager } from './store.js';
 import { flagTool, mark } from './suspects.js';
@@ -113,11 +113,15 @@ function changes() {
   const line = (text, action) => `<li><span>${text}</span>${action}</li>`;
   return `<section class="panel full"><h2>Ręczne zmiany</h2><p class="muted">Resztę par bot dobiera sam wokół tych zmian. Do publikacji pamięta je tylko to urządzenie.</p><ul class="edits">${edits.pins.map(([name, rival]) => line(`<b>${esc(name)}</b> → ${esc(rival)}`, button('Zwolnij', 'unpin', name))).join('')}${edits.out.map(name => line(`<b>${esc(name)}</b> nie bierze udziału`, button('Przywróć', 'back', name))).join('')}${edits.skip.map(name => line(`<b>${esc(name)}</b> pominięty jako cel`, button('Przywróć', 'unskip', name))).join('')}</ul>${count() > 1 ? button('Usuń wszystkie ręczne zmiany', 'clear') : ''}</section>`;
 }
+/** The list may be sent again without changes, for example when it was first published without a message. */
+const publishLabel = () => !wars.get('now').published ? 'Opublikuj' : changed() ? 'Opublikuj zmiany' : 'Opublikuj jeszcze raz';
 export function publishBar() {
   const w = wars.get('now');
-  if (!editable() || !w) return '';
+  if (chosen !== 'now' || !w) return '';
+  const game = button('Kopiuj do gry', 'game', '', '', 'game');
+  if (!editable()) return `<div class="pubbar"><div><b>Lista na czat w grze</b><span class="muted">Krótkie części do wklejenia.</span></div>${game}</div>`;
   const n = count(), at = w.published && when(w.published.at), state = !w.published ? `Szkic${n ? `, ręczne zmiany: ${n}` : ' prosto ze skanu'}` : 'Opublikowana';
-  return `<div class="pubbar"><div><b>${state}</b><span class="muted" role="status">${esc(note) || (!w.published ? 'Klan jeszcze jej nie widzi.' : changed() ? 'Twoje zmiany czekają na publikację.' : `Klan widzi tę wersję, ${at}.`)}</span></div><button type="button" class="btn" data-act="undo" ${history.length ? '' : 'disabled'}>Cofnij</button><button type="button" class="btn go" data-act="ask" ${changed() ? '' : 'disabled'}>${w.published ? 'Opublikuj zmiany' : 'Opublikuj'}</button></div>`;
+  return `<div class="pubbar"><div><b>${state}</b><span class="muted" role="status">${esc(note) || (!w.published ? 'Klan jeszcze jej nie widzi.' : changed() ? 'Twoje zmiany czekają na publikację.' : `Klan widzi tę wersję, ${at}.`)}</span></div>${history.length ? '<button type="button" class="btn" data-act="undo">Cofnij</button>' : ''}${game}<button type="button" class="btn go" data-act="ask">${publishLabel()}</button></div>`;
 }
 
 const dialog = html => { const card = $('#card'); card.innerHTML = html; if (!card.open) card.showModal(); card.scrollTop = 0; };
@@ -140,10 +144,41 @@ function rival(name) {
     ${table('Nasz gracz', w.rows.map(r => { const fight = r.matchups.find(m => m.name === name) ?? { name, error: true }; return choice(r.name, r.main ? `cel: ${esc(r.main)}` : r.reserve ? 'rezerwa' : 'bez celu', chance(w, r, fight), fight.error ? -1 : fight.probability, r.name, name, r.main === name, r.manual); }))}`);
 }
 function ask() {
-  const w = draft, weak = w.rows.filter(r => r.fight && !r.fight.error && r.fight.probability < .5).length, idle = w.rows.filter(r => !r.main && !r.reserve).length, published = wars.get('now').published;
-  dialog(`${head(published ? 'Opublikować zmiany?' : 'Opublikować listę?')}<ul class="check"><li>Walczy ${w.rows.length} z ${w.ours.length} naszych.${edits.out.length ? ` Poza bitwą: ${esc(edits.out.join(', '))}.` : ''}</li><li>Pary z przewagą: ${w.good}. Poniżej 50% szans: ${weak}.</li>${w.clashes.length ? `<li class="warn">⚠ Wspólny cel: ${w.clashes.map(c => `${esc(c.name)} (${esc(c.who.join(', '))})`).join('; ')}</li>` : ''}${idle ? `<li>Bez celu: ${idle}.</li>` : ''}<li>Pary ustawione ręcznie: ${edits.pins.length}.</li></ul>
-    <label class="ping"><input type="checkbox" id="ping" checked><span>Powiadom @everyone i wyślij listę na kanał przypomnień</span></label><p class="muted">Bez powiadomienia listę będzie widać w raporcie i w /report war-list.</p>
-    <div class="cardtools">${button(published ? 'Opublikuj zmiany' : 'Opublikuj', 'publish', '', '', 'go')}</div>`);
+  const w = draft, weak = w.rows.filter(r => r.fight && !r.fight.error && r.fight.probability < .5).length, idle = w.rows.filter(r => !r.main && !r.reserve).length, published = wars.get('now').published, again = published && !changed();
+  dialog(`${head(again ? 'Opublikować listę jeszcze raz?' : published ? 'Opublikować zmiany?' : 'Opublikować listę?')}<ul class="check"><li>Walczy ${w.rows.length} z ${w.ours.length} naszych.${edits.out.length ? ` Poza bitwą: ${esc(edits.out.join(', '))}.` : ''}</li><li>Pary z przewagą: ${w.good}. Poniżej 50% szans: ${weak}.</li>${w.clashes.length ? `<li class="warn">⚠ Wspólny cel: ${w.clashes.map(c => `${esc(c.name)} (${esc(c.who.join(', '))})`).join('; ')}</li>` : ''}${idle ? `<li>Bez celu: ${idle}.</li>` : ''}<li>Pary ustawione ręcznie: ${edits.pins.length}.</li></ul>
+    <label class="ping"><input type="checkbox" id="post" checked><span>Wyślij listę na kanał przypomnień</span></label>
+    <label class="ping"><input type="checkbox" id="ping" ${again ? '' : 'checked'}><span>Powiadom przy tym @everyone</span></label><p class="muted" id="sendinfo"></p>
+    <label class="note">Dodatkowa treść nad listą (niewymagana)<textarea id="intro" rows="3" maxlength="500"></textarea></label>
+    <div class="cardtools">${button(publishLabel(), 'publish', '', '', 'go')}</div>`);
+  sendInfo();
+}
+/** Short messages for the in-game chat, as in /copy war-list: always the version the clan sees. */
+let parts = [];
+function gameCopy() {
+  const w = wars.get('now');
+  if (manager && !w.published?.current) { dialog(`${head('Kopiuj do gry')}<p>${w.published ? 'Jest nowszy skan niż opublikowana lista.' : 'Ta lista nie jest jeszcze opublikowana.'} Najpierw ją opublikuj, żeby w grze i na Discordzie była ta sama wersja.</p>`); return; }
+  parts = WarReport.packPairs(w.shown.rows);
+  dialog(`${head('Kopiuj do gry')}<p class="muted">Czat w grze przyjmuje 280 znaków, więc lista ma części: ${parts.length}. Skopiuj część, wklej ją w grze i wróć po następną.</p>${editable() && changed() ? '<p class="warn">⚠ Kopiujesz listę opublikowaną, bez Twoich nowych zmian.</p>' : ''}
+    <ol class="gameparts">${parts.map((part, i) => `<li><div><b>Część ${i + 1} z ${parts.length}</b>${button('Kopiuj', 'part', i, '', i ? '' : 'go')}</div><pre>${esc(part)}</pre></li>`).join('')}</ol>`);
+}
+// Windows stores a line break as CR and LF, and the game starts a new line for each of them. A lone CR is left as it is.
+const forGame = text => /Windows/.test(navigator.userAgent) ? text.replaceAll('\n', '\r') : text;
+async function copyPart(el) {
+  if (!await copy(forGame(parts[Number(el.dataset.who)]))) { toast('Discord nie pozwolił skopiować. Zaznacz tekst i skopiuj go ręcznie.', true); return; }
+  // The next part gets the strong colour, so nobody loses the place after coming back from the game.
+  el.textContent = '✓ Skopiowano';
+  el.classList.remove('go');
+  el.dataset.done = '';
+  document.querySelectorAll('.gameparts .go').forEach(button => button.classList.remove('go'));
+  const all = [...document.querySelectorAll('.gameparts .btn')];
+  all.find((button, i) => i > all.indexOf(el) && !('done' in button.dataset))?.classList.add('go');
+}
+function sendInfo() {
+  const post = $('#post').checked, ping = $('#ping');
+  ping.disabled = !post;
+  $('#intro').disabled = !post;
+  if (!post) ping.checked = false;
+  $('#sendinfo').textContent = !post ? 'Na kanale nic się nie pojawi. Listę będzie widać tylko w raporcie i w /report war-list.' : ping.checked ? 'Lista pojawi się na kanale i wszyscy dostaną powiadomienie.' : 'Lista pojawi się na kanale po cichu, nikt nie dostanie powiadomienia.';
 }
 function change(kind, who, to) {
   const w = wars.get('now');
@@ -168,18 +203,20 @@ function change(kind, who, to) {
   note = moved ? `Cel zmienił się też u innych: ${moved}.` : 'Cele innych bez zmian.';
 }
 async function publish(el, redraw) {
-  const w = wars.get('now'), ping = $('#ping').checked;
+  const w = wars.get('now'), post = $('#post').checked, ping = $('#ping').checked;
   el.disabled = true;
   try {
-    const result = await call('war/publish', { base: w.base, published: w.published?.id ?? null, edits, ping });
+    const result = await call('war/publish', { base: w.base, published: w.published?.id ?? null, edits, post, ping, intro: $('#intro').value }, 60000);
     memory.write(w, null);
     accept({ ...result.war, version: `${result.war.base}:${result.war.published.id}` });
     const entry = data.wars.find(item => item.id === 'now');
     Object.assign(entry, { published: true, version: `${result.war.base}:${result.war.published.id}` });
     weeks = null;
-    note = !ping ? 'Opublikowana bez powiadomienia.' : result.notified ? 'Opublikowana, klan dostał powiadomienie.' : 'Opublikowana, ale powiadomienie nie wyszło. Sprawdź kanał przypomnień.';
+    note = !post ? 'Opublikowana w raporcie. Na kanał nic nie wysłano.' : result.notified ? 'Wysłana na kanał, klan dostał powiadomienie.' : result.posted ? 'Wysłana na kanał po cichu.'
+      : result.channel ? 'Opublikowana w raporcie, ale wysyłka na kanał się nie udała. Sprawdź, czy bot może tam pisać.' : 'Opublikowana w raporcie, ale nie ma kanału przypomnień. Ustaw go w /setup.';
     $('#card').close();
     redraw(false);
+    toast(note, post && !result.posted);
   } catch (error) { el.disabled = false; toast(explain(error), true); }
 }
 /** Runs a click of this view; `redraw(toTop)` repaints it. */
@@ -189,6 +226,8 @@ export function fightsClick(el, redraw) {
   if (d.rival) { rival(d.rival); return; }
   if (d.act) {
     if (d.act === 'ask') { ask(); return; }
+    if (d.act === 'game') { gameCopy(); return; }
+    if (d.act === 'part') { copyPart(el); return; }
     if (d.act === 'publish') { publish(el, redraw); return; }
     change(d.act, d.who, d.to);
     $('#card').close();
@@ -199,4 +238,4 @@ export function fightsClick(el, redraw) {
   if (d.pick) { chosen = d.pick; picked = true; } else if (d.side) side = d.side; else if (d.risky) risky = d.risky === '1';
   redraw(!!d.pick);
 }
-export function fightsChange(e, redraw) { if (e.target.id === 'war') { chosen = e.target.value || null; picked = !!chosen; note = ''; redraw(true); } }
+export function fightsChange(e, redraw) { if (e.target.id === 'post' || e.target.id === 'ping') sendInfo(); if (e.target.id === 'war') { chosen = e.target.value || null; picked = !!chosen; note = ''; redraw(true); } }

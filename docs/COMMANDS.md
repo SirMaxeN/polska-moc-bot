@@ -30,7 +30,7 @@ The copy in the record keeps the author, the original time and the text. The ori
 
 The result names every open question with a link to it. Questions are ordinary messages on the channel: anyone who can write there may answer, and a question disappears once it is answered. The copy in the record notes who chose the record.
 
-Under each filed screenshot a separate message in the player's record says what changed in the equipment, or that nothing did. Sorting sends no notifications. The bot compares each new screenshot with the player's previous one: item levels (`Lv.`) and the item pictures. The record also says when there is no earlier readable screenshot to compare with.
+Under each filed screenshot a separate message in the player's record says what changed, or that nothing did. Sorting sends no notifications. The bot compares each new screenshot with the newest earlier one that is still in the record; a screenshot deleted from the record no longer counts. It checks the levels and pictures of the items, the mount, the three skills, the three pets and the fairy. Changing only the order of skills or pets is not a change. The record also says when there is no earlier readable screenshot to compare with.
 
 ### Clan check from the phone
 

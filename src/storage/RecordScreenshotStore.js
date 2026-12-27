@@ -51,7 +51,7 @@ export class RecordScreenshotStore {
 
   /** What a screenshot shows; it belongs to a record once `threadId` is known. */
   rememberEquipment({ attachmentId, takenAt, name, equipment, threadId = null }) {
-    this.db.prepare('INSERT OR IGNORE INTO record_equipment VALUES(?,?,?,?,?)').run(attachmentId, threadId, takenAt, name, JSON.stringify(equipment));
+    this.db.prepare('INSERT OR REPLACE INTO record_equipment VALUES(?,?,?,?,?)').run(attachmentId, threadId, takenAt, name, JSON.stringify(equipment));
   }
 
   equipment(attachmentId) { return this.parseEquipment(this.db.prepare('SELECT * FROM record_equipment WHERE attachment_id=?').get(attachmentId)); }
